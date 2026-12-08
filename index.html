@@ -115,6 +115,10 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
 .src.usda{background:var(--cal)}
 .src.off{background:var(--c)}
 /* barcode scanner */
+.qrow{display:flex;gap:8px}
+.qrow input{flex:1;min-width:0}
+.qrow button{background:var(--card2);border:1px solid var(--line);border-radius:10px;color:var(--cal);
+  font-weight:600;padding:0 16px;margin-bottom:10px;white-space:nowrap}
 #scanVid{width:100%;aspect-ratio:4/3;object-fit:cover;background:#000;border-radius:12px;display:block}
 #scanMsg{margin:10px 0 4px;text-align:center}
 #scanMiss b{display:block;font-size:17px;margin-bottom:4px}
@@ -215,10 +219,12 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
 <dialog id="pick">
   <div class="dhead"><b>Add food</b><button id="pickX" class="icon">✕</button></div>
   <div class="dbody">
-    <input id="q" placeholder="Search your foods…" autocomplete="off">
+    <div class="qrow">
+      <input id="q" placeholder="Search your foods…" autocomplete="off">
+      <button id="scanBtn" aria-label="Scan barcode">Scan</button>
+    </div>
     <div class="flist" id="flist"></div>
     <button class="ghost" id="newBtn" style="margin-top:14px">+ New food</button>
-    <button class="ghost" id="scanBtn">Scan barcode</button>
   </div>
 </dialog>
 
