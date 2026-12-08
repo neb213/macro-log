@@ -862,7 +862,7 @@ $('uSave').onclick = async()=>{
   const name = $('uName').value.replace(/[<>]/g,'').trim();
   if(!name) return;
   const desc = $('uDesc').value.replace(/[<>]/g,'').trim();
-  const serving = desc ? `${desc} (${s.g} ${usdaFood.unit})` : `${s.g} ${usdaFood.unit}`;
+  const serving = desc || `${s.g} ${usdaFood.unit}`;  // grams stay on the record (grams/unit) even when hidden here
   const ref = usdaFood.ref;  // {fdcId} or {offCode}
   const sameSrc = x => ref.fdcId!=null ? x.fdcId===ref.fdcId : (!!ref.offCode && x.offCode===ref.offCode);
   // Reuse an identical saved food rather than duplicating it.
