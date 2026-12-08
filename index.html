@@ -81,10 +81,42 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
 .qty button{background:var(--card2);width:44px;height:44px;border-radius:11px;font-size:22px}
 .qty input{text-align:center;margin:0}
 .empty{color:var(--dim);font-size:14px;padding:14px 16px;border-top:1px solid var(--line)}
+/* tabs + training */
+.tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);
+  border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:10}
+.tabs button{flex:1;padding:17px 0;font-weight:600;font-size:16px;color:var(--dim)}
+.tabs button.on{color:var(--cal)}
+.dayb{display:block;width:100%;background:var(--card2);border-radius:12px;padding:18px 16px;
+  text-align:left;margin-top:10px}
+.dayb b{font-size:18px;font-weight:600;display:block}
+.dayb span{color:var(--dim);font-size:13px}
+.exhead{padding:14px 16px 10px}
+.exhead .t{font-weight:600}
+.exhead .k{color:var(--dim);font-size:13px;margin-left:8px}
+.last{color:var(--dim);font-size:14px;margin-top:3px}
+.srow{display:grid;grid-template-columns:30px 1fr 16px 1fr;align-items:center;gap:8px;
+  padding:7px 16px}
+.srow input{margin:0;text-align:center;font-size:18px;padding:12px 6px;min-height:48px}
+.srow input::placeholder{color:var(--dim);opacity:.6}
+.srow .sn,.srow .x{color:var(--dim);text-align:center;font-weight:600}
+.shead{padding:0 16px;font-size:12px}
+.shead span{color:var(--dim);text-align:center}
+.addset{display:block;width:100%;padding:14px;color:var(--cal);font-weight:600;font-size:15px;
+  border-top:1px solid var(--line);margin-top:7px}
+/* body metrics */
+.avgsub{color:var(--dim);font-size:14px;margin-top:6px}
+.mlist{max-height:50vh;overflow-y:auto}
+.mlist .item{min-height:52px}
+.mlist .del{padding:8px 10px}
+/* update banner */
+#updBar{position:fixed;left:12px;right:12px;top:max(10px,env(safe-area-inset-top));z-index:20;
+  background:var(--cal);color:#fff;border-radius:12px;padding:14px 16px;font-weight:600;
+  text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.4)}
 </style>
 </head>
 <body>
 
+<div id="foodView">
 <header>
   <div>
     <h1 id="dlabel">Today</h1>
@@ -120,6 +152,55 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
 
   <div id="meals"></div>
 </div>
+</div>
+
+<div id="trainView" hidden>
+  <header>
+    <div>
+      <h1 id="trTitle">Train</h1>
+      <div class="sub" id="trSub"></div>
+    </div>
+    <button class="icon" id="trFinish" hidden>Finish</button>
+  </header>
+  <div class="wrap" id="train"></div>
+</div>
+
+<div id="bodyView" hidden>
+  <header>
+    <div>
+      <h1>Body</h1>
+      <div class="sub" id="bdSub"></div>
+    </div>
+  </header>
+  <div class="wrap">
+    <div class="card">
+      <span class="lbl2">7-day average weight</span>
+      <div><span class="big" id="bdAvg">—</span> <span class="of">lb</span></div>
+      <div class="avgsub" id="bdChg"></div>
+      <div class="avgsub" id="bdRaw"></div>
+    </div>
+    <div class="card">
+      <span class="lbl2" id="bdFormLbl">Today</span>
+      <div class="frow">
+        <div><span class="lbl2">Weight (lb)</span><input id="bdW" type="number" inputmode="decimal" step="0.1" min="0"></div>
+        <div><span class="lbl2">Waist (in)</span><input id="bdWaist" type="number" inputmode="decimal" step="0.1" min="0"></div>
+      </div>
+      <button class="primary" id="bdSave">Save</button>
+    </div>
+    <div class="meal">
+      <div class="mhead"><span class="t">Recent entries</span></div>
+      <div class="mlist" id="bdList"></div>
+    </div>
+  </div>
+</div>
+
+<button id="updBar" hidden>New version — tap to update</button>
+
+<nav class="tabs">
+  <button data-tab="food" class="on">Food</button>
+  <button data-tab="train">Train</button>
+  <button data-tab="body">Body</button>
+</nav>
 
 <dialog id="pick">
   <div class="dhead"><b>Add food</b><button id="pickX" class="icon">✕</button></div>
@@ -172,7 +253,28 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
       <div><span class="lbl2">Carbs (g)</span><input id="tC" type="number" inputmode="numeric"></div>
       <div><span class="lbl2">Fat (g)</span><input id="tF" type="number" inputmode="numeric"></div>
     </div>
+    <span class="lbl2" style="margin-top:6px">USDA FoodData Central API key</span>
+    <input id="tKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key from fdc.nal.usda.gov">
     <button class="primary" id="tSave">Save</button>
+  </div>
+</dialog>
+
+<dialog id="usdaD">
+  <div class="dhead"><b>Add from USDA</b><button id="uX" class="icon">✕</button></div>
+  <div class="dbody">
+    <span class="lbl2">Name</span><input id="uName" autocomplete="off">
+    <div class="sub" id="uPer100" style="margin-bottom:12px"></div>
+    <div class="frow">
+      <div><span class="lbl2" id="uGLbl">Serving size (g)</span>
+        <input id="uG" type="number" inputmode="decimal" step="any" min="0" placeholder="grams"></div>
+      <div><span class="lbl2">Label (optional)</span><input id="uDesc" placeholder="e.g. 1 cup"></div>
+    </div>
+    <div class="card" style="background:var(--card2)">
+      <span class="lbl2" id="uPrevLbl">Per serving</span>
+      <div id="uPrev" style="font-weight:600"></div>
+    </div>
+    <div class="sub" id="uWarn" style="color:var(--warn);margin-bottom:12px"></div>
+    <button class="primary" id="uSave">Save &amp; add</button>
   </div>
 </dialog>
 
@@ -183,6 +285,14 @@ db.version(1).stores({
   foods:   '++id, name, lastUsed',
   entries: '++id, date, meal',
   meta:    'key'
+});
+db.version(2).stores({
+  exercises: '++id, name, muscleGroup, defaultSets, repLow, repHigh',
+  workouts:  '++id, date, dayName',
+  sets:      '++id, workoutId, exerciseId, setNumber, weight, reps'
+});
+db.version(3).stores({
+  metrics:   '++id, &date, weight, waist'
 });
 
 const SEED = [
@@ -290,9 +400,11 @@ async function listFoods(term){
   term = term.trim().toLowerCase();
   if(term) fs = fs.filter(f=>f.name.toLowerCase().includes(term));
   fs.sort((a,b)=>(b.lastUsed||0)-(a.lastUsed||0) || a.name.localeCompare(b.name));
-  $('flist').innerHTML = fs.map(f=>`<div class="frow2" data-f="${f.id}">
+  $('flist').innerHTML = (fs.map(f=>`<div class="frow2" data-f="${f.id}">
     <div class="n"><b>${f.name}</b><span>${f.serving} · ${f.kcal} cal · ${f.protein}p ${f.carbs}c ${f.fat}f</span></div>
-  </div>`).join('') || `<div class="empty">No matches</div>`;
+  </div>`).join('') || `<div class="empty">No matches</div>`) +
+    (term ? `<div style="padding:0 16px"><button class="ghost" id="usdaBtn">Search USDA for “${esc(term)}”</button></div>` : '');
+  if($('usdaBtn')) $('usdaBtn').onclick = ()=>usdaSearch(term);
   document.querySelectorAll('[data-f]').forEach(el=>el.onclick=async()=>{
     pickFood = await db.foods.get(Number(el.dataset.f));
     $('pick').close(); openQty();
@@ -359,13 +471,417 @@ $('tSave').onclick = async()=>{
   $('setD').close(); render();
 };
 
+/* ───────── Training ───────── */
+const EX_SEED = [
+  // name, muscleGroup, defaultSets, repLow, repHigh
+  ['Lat pulldown (wide)','Back',3,8,12],
+  ['Seated cable row','Back',3,10,12],
+  ['Chest-supported row','Back',2,10,12],
+  ['Reverse cable fly','Shoulders',2,15,20],
+  ['Tricep pushdown','Triceps',3,10,15],
+  ['Overhead rope extension','Triceps',2,10,15],
+  ['Lateral raises','Shoulders',3,12,20],
+  ['Chest press','Chest',3,8,12],
+  ['Incline press','Chest',3,8,12],
+  ['Pec deck','Chest',2,12,15],
+  ['Bayesian curl','Biceps',3,10,15],
+  ['Preacher curl','Biceps',3,10,15],
+  ['Smith squat','Legs',3,6,10],
+  ['Leg press','Legs',3,8,12],
+  ['Leg extension','Legs',3,10,15],
+  ['Seated leg curl','Legs',4,10,15],
+  ['Calf raise','Legs',4,10,15],
+  ['Weighted leg raise crunch','Core',3,null,null]
+];
+const DAYS = {
+  'Back/Tri': ['Lat pulldown (wide)','Seated cable row','Chest-supported row','Reverse cable fly',
+               'Tricep pushdown','Overhead rope extension','Lateral raises'],
+  'Chest/Bi': ['Chest press','Incline press','Pec deck','Bayesian curl','Preacher curl',
+               'Lateral raises'],
+  'Legs':     ['Smith squat','Leg press','Leg extension','Seated leg curl','Calf raise',
+               'Weighted leg raise crunch']
+};
+let activeW = null;      // id of the workout being logged
+let lastMap = {};        // exerciseId -> sets from previous session
+let wq = Promise.resolve(); // serialises set writes
+
+async function bootTrain(){
+  if(!(await db.meta.get('exSeeded'))){
+    await db.exercises.bulkAdd(EX_SEED.map(e=>({
+      name:e[0], muscleGroup:e[1], defaultSets:e[2], repLow:e[3], repHigh:e[4]
+    })));
+    await db.meta.put({key:'exSeeded',value:true});
+  }
+  const saved = localStorage.getItem('tab');
+  showTab(['train','body'].includes(saved) ? saved : 'food');
+}
+
+function showTab(t){
+  $('foodView').hidden = t!=='food';
+  $('trainView').hidden = t!=='train';
+  $('bodyView').hidden = t!=='body';
+  document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on', b.dataset.tab===t));
+  localStorage.setItem('tab', t);
+  window.scrollTo(0,0);
+  if(t==='train') renderTrain();
+  else if(t==='body') renderBody(true);
+  else render();
+}
+
+// Sets from the most recent previous workout that included this exercise.
+async function lastFor(exId, curWid){
+  const ss = await db.sets.where('exerciseId').equals(exId).toArray();
+  const byW = {};
+  ss.forEach(s=>{ if(s.workoutId!==curWid && s.reps>0) (byW[s.workoutId] ||= []).push(s); });
+  const ids = Object.keys(byW).map(Number);
+  if(!ids.length) return null;
+  const ws = (await db.workouts.bulkGet(ids)).filter(Boolean)
+    .sort((a,b)=>b.date.localeCompare(a.date) || b.id-a.id);
+  return ws.length ? byW[ws[0].id].sort((a,b)=>a.setNumber-b.setNumber) : null;
+}
+const wFmt = w => (w ? w : 'BW');
+
+function setRow(exId, n, cur, prev){
+  const v = x => x==null ? '' : x;
+  return `<div class="srow" data-ex="${exId}" data-n="${n}">
+    <span class="sn">${n}</span>
+    <input class="w" type="number" inputmode="decimal" step="any" placeholder="${prev ? wFmt(prev.weight) : 'lb'}" value="${v(cur&&cur.weight)}">
+    <span class="x">×</span>
+    <input class="r" type="number" inputmode="numeric" pattern="[0-9]*" placeholder="${prev ? prev.reps : 'reps'}" value="${v(cur&&cur.reps)}">
+  </div>`;
+}
+
+async function renderTrain(){
+  const a = await db.meta.get('activeWorkout');
+  const w = a && await db.workouts.get(a.value);
+  const box = $('train');
+
+  if(!w){
+    activeW = null;
+    $('trTitle').textContent = 'Train';
+    $('trSub').textContent = 'Pick today\'s session';
+    $('trFinish').hidden = true;
+    box.innerHTML = Object.keys(DAYS).map(d=>`<button class="dayb" data-day="${d}">
+      <b>${d}</b><span>${DAYS[d].length} exercises</span></button>`).join('');
+    return;
+  }
+
+  activeW = w.id;
+  $('trTitle').textContent = w.dayName;
+  $('trSub').textContent = parseD(w.date).toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'});
+  $('trFinish').hidden = false;
+
+  const exMap = new Map((await db.exercises.toArray()).map(e=>[e.name,e]));
+  const exs = DAYS[w.dayName].map(n=>exMap.get(n)).filter(Boolean);
+  const cur = await db.sets.where('workoutId').equals(w.id).toArray();
+  const lasts = await Promise.all(exs.map(e=>lastFor(e.id, w.id)));
+  lastMap = {};
+  exs.forEach((e,i)=>lastMap[e.id] = lasts[i] || []);
+
+  box.innerHTML = exs.map(e=>{
+    const prev = lastMap[e.id];
+    const mine = cur.filter(s=>s.exerciseId===e.id);
+    const count = Math.max(e.defaultSets, ...mine.map(s=>s.setNumber));
+    const range = e.repLow ? `${e.defaultSets}×${e.repLow}-${e.repHigh}` : `${e.defaultSets} sets`;
+    const rows = [];
+    for(let n=1;n<=count;n++){
+      rows.push(setRow(e.id, n, mine.find(s=>s.setNumber===n), prev.find(s=>s.setNumber===n)));
+    }
+    return `<div class="meal">
+      <div class="exhead">
+        <div><span class="t">${e.name}</span><span class="k">${range}</span></div>
+        <div class="last">${prev.length ? 'Last: '+prev.map(s=>`${wFmt(s.weight)} × ${s.reps}`).join(', ') : 'Last: —'}</div>
+      </div>
+      <div class="srow shead"><span>Set</span><span>lb</span><span></span><span>Reps</span></div>
+      <div class="sets">${rows.join('')}</div>
+      <button class="addset" data-addset="${e.id}">+ Set</button>
+    </div>`;
+  }).join('') + `<button class="primary" id="trDone" style="margin-bottom:16px">Finish workout</button>`;
+}
+
+function saveSet(row){
+  const exId = Number(row.dataset.ex), n = Number(row.dataset.n), wid = activeW;
+  const wv = parseFloat(row.querySelector('.w').value);
+  const rv = parseInt(row.querySelector('.r').value, 10);
+  const weight = Number.isFinite(wv) ? wv : null;
+  const reps = Number.isFinite(rv) ? rv : null;
+  wq = wq.then(async()=>{
+    const ex = await db.sets.where('workoutId').equals(wid)
+      .filter(s=>s.exerciseId===exId && s.setNumber===n).first();
+    if(weight==null && reps==null){ if(ex) await db.sets.delete(ex.id); return; }
+    if(ex) await db.sets.update(ex.id,{weight,reps});
+    else await db.sets.add({workoutId:wid, exerciseId:exId, setNumber:n, weight, reps});
+  }).catch(err=>console.error(err));
+}
+
+async function startWorkout(dayName){
+  const date = dstr(new Date());
+  // Re-open today's session for this day if it already exists.
+  const w = await db.workouts.where('date').equals(date).filter(x=>x.dayName===dayName).first();
+  const id = w ? w.id : await db.workouts.add({date, dayName});
+  await db.meta.put({key:'activeWorkout', value:id});
+  window.scrollTo(0,0);
+  renderTrain();
+}
+
+async function finishWorkout(){
+  await wq;
+  if(activeW!=null && !(await db.sets.where('workoutId').equals(activeW).count())){
+    await db.workouts.delete(activeW);
+  }
+  await db.meta.delete('activeWorkout');
+  window.scrollTo(0,0);
+  renderTrain();
+}
+
+$('train').addEventListener('input', e=>{
+  const row = e.target.closest('.srow');
+  if(row && activeW!=null) saveSet(row);
+});
+$('train').addEventListener('click', e=>{
+  const day = e.target.closest('[data-day]');
+  if(day) return startWorkout(day.dataset.day);
+  const add = e.target.closest('[data-addset]');
+  if(add){
+    const exId = Number(add.dataset.addset);
+    const sets = add.parentElement.querySelector('.sets');
+    const n = sets.children.length + 1;
+    sets.insertAdjacentHTML('beforeend', setRow(exId, n, null, (lastMap[exId]||[]).find(s=>s.setNumber===n)));
+    sets.lastElementChild.querySelector('.w').focus();
+    return;
+  }
+  if(e.target.id==='trDone') finishWorkout();
+});
+$('trFinish').onclick = finishWorkout;
+
+/* ───────── USDA FoodData Central lookup ─────────
+   Search results report nutrients per 100 g (per 100 ml for some branded liquids).
+   Foods are stored per serving, so everything is scaled by servingSize / 100 here. */
+const USDA_URL = 'https://api.nal.usda.gov/fdc/v1/foods/search';
+const esc = s => String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let usdaResults = [];
+let usdaFood = null;   // {f, n, unit} for the open USDA dialog
+
+// Pull per-100 values out of a search result. Returns {kcal, protein, carbs, fat, warn[]}.
+function usdaNutrients(f){
+  const by = {};
+  (f.foodNutrients||[]).forEach(n=>{ if(n && typeof n.value==='number' && isFinite(n.value)) by[n.nutrientId] = n; });
+  const unitIs = (n,u) => n && String(n.unitName||'').toLowerCase()===u;
+  const grams = id => unitIs(by[id],'g') ? by[id].value : null;
+  const warn = [];
+  const out = {protein:grams(1003), carbs:grams(1005), fat:grams(1004)};
+  [['protein','Protein'],['carbs','Carbs'],['fat','Fat']].forEach(([k,lbl])=>{
+    if(out[k]==null){ warn.push(`${lbl} not reported by USDA — counted as 0.`); out[k]=0; }
+  });
+  // Energy: 1008 (kcal) first; Foundation foods sometimes only carry Atwater energy (2047/2048) or kJ (1062).
+  let kcal = null;
+  for(const id of [1008,2047,2048]) if(kcal==null && unitIs(by[id],'kcal')) kcal = by[id].value;
+  if(kcal==null && unitIs(by[1062],'kj')) kcal = by[1062].value/4.184;
+  if(kcal==null && unitIs(by[1008],'kj')) kcal = by[1008].value/4.184;
+  if(kcal==null){
+    kcal = 4*out.protein + 4*out.carbs + 9*out.fat;
+    warn.push('Calories not reported — estimated from macros (4/4/9).');
+  }
+  out.kcal = kcal;
+  out.warn = warn;
+  out.none = out.kcal===0 && !out.protein && !out.carbs && !out.fat;
+  return out;
+}
+// Basis of the per-100 values: ml for branded foods whose serving unit is volume, else g.
+const usdaUnit = f => /^(ml|mlt)$/i.test(f.servingSizeUnit||'') ? 'ml' : 'g';
+
+async function usdaSearch(term){
+  const key = (localStorage.getItem('usdaKey')||'').trim();
+  if(!key){
+    $('flist').innerHTML = `<div class="empty">Add your USDA API key in Settings (⚙) first.</div>`;
+    return;
+  }
+  $('flist').innerHTML = `<div class="empty">Searching USDA…</div>`;
+  let msg = null;
+  try{
+    const res = await fetch(USDA_URL + '?' + new URLSearchParams({api_key:key, query:term, pageSize:'25'}));
+    if(res.status===401 || res.status===403) msg = 'USDA rejected the API key — check it in Settings.';
+    else if(res.status===429) msg = 'USDA rate limit hit — try again in a bit.';
+    else if(!res.ok) msg = `USDA error (${res.status}).`;
+    else usdaResults = (await res.json()).foods || [];
+  }catch(e){ msg = 'Couldn’t reach USDA — are you offline?'; }
+  if($('q').value.trim().toLowerCase() !== term) return;  // user kept typing; stale result
+  if(msg){ $('flist').innerHTML = `<div class="empty">${esc(msg)}</div>`; return; }
+  if(!usdaResults.length){ $('flist').innerHTML = `<div class="empty">No USDA results</div>`; return; }
+  $('flist').innerHTML = usdaResults.map((f,i)=>{
+    const n = usdaNutrients(f), brand = f.brandName || f.brandOwner;
+    return `<div class="frow2" data-u="${i}">
+      <div class="n"><b>${esc(f.description||'Unnamed')}</b>
+      <span>${brand?esc(brand)+' · ':''}per 100 ${usdaUnit(f)} · ${r(n.kcal)} cal · ${r1(n.protein)}p ${r1(n.carbs)}c ${r1(n.fat)}f</span></div>
+    </div>`;
+  }).join('');
+  document.querySelectorAll('[data-u]').forEach(el=>el.onclick=()=>openUsda(usdaResults[Number(el.dataset.u)]));
+}
+
+function openUsda(f){
+  const unit = usdaUnit(f), n = usdaNutrients(f);
+  usdaFood = {f, n, unit};
+  $('uName').value = f.description || '';
+  $('uPer100').textContent = `Per 100 ${unit}: ${r(n.kcal)} cal · ${r1(n.protein)}p ${r1(n.carbs)}c ${r1(n.fat)}f`;
+  $('uGLbl').textContent = `Serving size (${unit})`;
+  $('uG').placeholder = unit==='g' ? 'grams' : 'ml';
+  // Prefill only when the label serving is in the same unit the nutrients are based on.
+  const su = String(f.servingSizeUnit||'').toLowerCase();
+  const same = unit==='g' ? ['g','grm'].includes(su) : ['ml','mlt'].includes(su);
+  $('uG').value = same && f.servingSize>0 ? r1(f.servingSize) : '';
+  $('uDesc').value = f.householdServingFullText || '';
+  $('pick').close();
+  usdaPrev();
+  $('usdaD').showModal();
+}
+
+// Scaled per-serving values, or null if the serving size isn't a usable number.
+function usdaScaled(){
+  const g = parseFloat($('uG').value);
+  if(!Number.isFinite(g) || g<=0) return null;
+  const k = g/100, n = usdaFood.n;
+  return {g:r1(g), kcal:Math.round(n.kcal*k), protein:r1(n.protein*k), carbs:r1(n.carbs*k), fat:r1(n.fat*k)};
+}
+function usdaPrev(){
+  const s = usdaScaled(), n = usdaFood.n;
+  $('uPrevLbl').textContent = s ? `Per serving (${s.g} ${usdaFood.unit})` : 'Per serving';
+  $('uPrev').textContent = s ? `${s.kcal} cal · ${s.protein}p ${s.carbs}c ${s.fat}f` : `Enter serving size in ${usdaFood.unit}`;
+  $('uWarn').textContent = n.none ? 'USDA has no usable nutrient data for this food.' : n.warn.join(' ');
+  $('uSave').disabled = !s || n.none || !$('uName').value.trim();
+  $('uSave').style.opacity = $('uSave').disabled ? .5 : 1;
+}
+
+$('uG').oninput = usdaPrev;
+$('uName').oninput = usdaPrev;
+$('uX').onclick = ()=>$('usdaD').close();
+$('uSave').onclick = async()=>{
+  const s = usdaScaled();
+  if(!s || usdaFood.n.none) return;
+  const name = $('uName').value.replace(/[<>]/g,'').trim();
+  if(!name) return;
+  const desc = $('uDesc').value.replace(/[<>]/g,'').trim();
+  const serving = desc ? `${desc} (${s.g} ${usdaFood.unit})` : `${s.g} ${usdaFood.unit}`;
+  const fdcId = usdaFood.f.fdcId;
+  // Reuse an identical saved food rather than duplicating it.
+  const dup = (await db.foods.toArray()).find(x=>x.fdcId===fdcId && x.grams===s.g && x.name===name && x.serving===serving);
+  let id;
+  if(dup){ id = dup.id; await db.foods.update(id,{lastUsed:Date.now()}); }
+  else id = await db.foods.add({
+    name, serving, kcal:s.kcal, protein:s.protein, carbs:s.carbs, fat:s.fat, lastUsed:Date.now(),
+    fdcId, grams:s.g, unit:usdaFood.unit,
+    per100:{kcal:usdaFood.n.kcal, protein:usdaFood.n.protein, carbs:usdaFood.n.carbs, fat:usdaFood.n.fat}
+  });
+  pickFood = await db.foods.get(id);
+  $('usdaD').close(); openQty();
+};
+
+// Settings: API key lives only in this device's localStorage.
+$('cog').addEventListener('click', ()=>{ $('tKey').value = localStorage.getItem('usdaKey')||''; });
+$('tSave').addEventListener('click', ()=>{
+  const k = $('tKey').value.trim();
+  k ? localStorage.setItem('usdaKey', k) : localStorage.removeItem('usdaKey');
+});
+
+/* ───────── Body metrics ───────── */
+const r1 = n => Math.round(n*10)/10;
+const daysAgo = n => { const d=new Date(); d.setDate(d.getDate()-n); return dstr(d); };
+const avgW = rows => { const w=rows.filter(m=>m.weight>0); return w.length ? w.reduce((a,m)=>a+m.weight,0)/w.length : null; };
+
+// fillForm: load today's saved values into the inputs (skipped after a delete so typing isn't lost)
+async function renderBody(fillForm){
+  const today = dstr(new Date());
+  $('bdSub').textContent = parseD(today).toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'});
+
+  const all = await db.metrics.orderBy('date').reverse().toArray();
+  // Current window: today and the 6 days before. Previous window: the 7 days before that.
+  const cur  = all.filter(m=>m.date>daysAgo(7)  && m.date<=today);
+  const prev = all.filter(m=>m.date>daysAgo(14) && m.date<=daysAgo(7));
+  const a = avgW(cur), p = avgW(prev);
+  const nCur = cur.filter(m=>m.weight>0).length;
+
+  $('bdAvg').textContent = a==null ? '—' : a.toFixed(1);
+  if(a!=null && p!=null){
+    const d = r1(a-p);
+    $('bdChg').textContent = `${d>0?'+':d<0?'−':'±'}${Math.abs(d).toFixed(1)} lb vs previous 7-day avg`;
+  } else {
+    $('bdChg').textContent = a==null ? 'No weigh-ins in the last 7 days' : 'Need a previous week to compare';
+  }
+
+  const t = all.find(m=>m.date===today);
+  const parts = [];
+  if(t && t.weight) parts.push(`Today ${t.weight.toFixed(1)} lb`);
+  if(a!=null) parts.push(`${nCur} weigh-in${nCur===1?'':'s'} in avg`);
+  $('bdRaw').textContent = parts.join(' · ');
+
+  if(fillForm){
+    $('bdW').value = t && t.weight!=null ? t.weight : '';
+    $('bdWaist').value = t && t.waist!=null ? t.waist : '';
+  }
+  $('bdFormLbl').textContent = t ? 'Today — editing saved entry' : 'Today';
+  $('bdSave').textContent = t ? 'Update' : 'Save';
+
+  $('bdList').innerHTML = all.length ? all.map(m=>`<div class="item">
+      <div class="n"><b>${parseD(m.date).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'})}</b>
+        <span>${m.waist!=null ? 'Waist '+m.waist.toFixed(1)+' in' : ''}</span></div>
+      <div class="kc">${m.weight!=null ? m.weight.toFixed(1)+' lb' : '—'}</div>
+      <button class="del" data-mdel="${m.id}">×</button>
+    </div>`).join('') : `<div class="empty">No entries yet</div>`;
+}
+
+$('bdSave').onclick = async()=>{
+  const wv = parseFloat($('bdW').value), xv = parseFloat($('bdWaist').value);
+  const weight = Number.isFinite(wv) && wv>0 ? r1(wv) : null;
+  const waist  = Number.isFinite(xv) && xv>0 ? r1(xv) : null;
+  if(weight==null && waist==null) return;
+  const date = dstr(new Date());
+  const ex = await db.metrics.where('date').equals(date).first();
+  if(ex) await db.metrics.update(ex.id,{weight,waist});
+  else await db.metrics.add({date, weight, waist});
+  document.activeElement && document.activeElement.blur();
+  renderBody(true);
+};
+$('bdList').addEventListener('click', async e=>{
+  const b = e.target.closest('[data-mdel]');
+  if(!b) return;
+  await db.metrics.delete(Number(b.dataset.mdel));
+  renderBody(false);
+});
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(()=>{});
+    navigator.serviceWorker.register('./sw.js',{scope:'./'}).then(reg=>{
+      // Only offer an update when a previous version is already controlling the page.
+      const offer = w => {
+        if(!w || !navigator.serviceWorker.controller) return;
+        $('updBar').hidden = false;
+        $('updBar').onclick = ()=>{
+          $('updBar').textContent = 'Updating…';
+          w.postMessage({type:'SKIP_WAITING'});
+        };
+      };
+      if(reg.waiting) offer(reg.waiting);  // found on an earlier visit, still waiting
+      reg.addEventListener('updatefound', ()=>{
+        const nw = reg.installing;
+        if(!nw) return;
+        nw.addEventListener('statechange', ()=>{
+          if(nw.state==='installed') offer(reg.waiting || nw);
+        });
+      });
+    }).catch(()=>{});
+  });
+  // Reload once the new worker takes over (fires after skipWaiting + clients.claim).
+  // Skipped on first install, where clients.claim() also fires controllerchange.
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', ()=>{
+    if(reloading || !hadController) return;
+    reloading = true;
+    location.reload();
   });
 }
 
-boot();
+boot().then(bootTrain);
 </script>
 </body>
 </html>

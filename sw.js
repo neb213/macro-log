@@ -1,4 +1,4 @@
-const VERSION = 'v1';
+const VERSION = 'v8';
 const CACHE = 'macrolog-' + VERSION;
 
 const LOCAL = [
@@ -18,8 +18,12 @@ self.addEventListener('install', e => {
     const c = await caches.open(CACHE);
     await c.addAll(LOCAL);
     await Promise.all(EXTERNAL.map(u => c.add(u).catch(() => {})));
-    self.skipWaiting();
+    // No auto skipWaiting: the new version waits until the user taps the update banner.
   })());
+});
+
+self.addEventListener('message', e => {
+  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', e => {
@@ -32,6 +36,8 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  // Live API: never cache (URLs carry the API key, and results should be fresh).
+  if (new URL(e.request.url).hostname === 'api.nal.usda.gov') return;
   e.respondWith((async () => {
     const hit = await caches.match(e.request);
     if (hit) return hit;
