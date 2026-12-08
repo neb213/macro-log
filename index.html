@@ -329,9 +329,32 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
   </div>
 </dialog>
 
+<dialog id="estD">
+  <div class="dhead"><b>Estimate targets</b><button id="estX" class="icon">✕</button></div>
+  <div class="dbody">
+    <div class="frow3">
+      <div><span class="lbl2">Height (ft)</span><input id="eFt" type="number" inputmode="numeric" pattern="[0-9]*" min="3" max="8"></div>
+      <div><span class="lbl2">(in)</span><input id="eIn" type="number" inputmode="decimal" step="any" min="0" max="11.9"></div>
+      <div><span class="lbl2">Weight (lb)</span><input id="eLb" type="number" inputmode="decimal" step="0.1" min="0"></div>
+    </div>
+    <div class="frow">
+      <div><span class="lbl2">Sex</span><select id="eSex"><option value="m">Male</option><option value="f">Female</option></select></div>
+      <div><span class="lbl2">Age</span><input id="eAge" type="number" inputmode="numeric" pattern="[0-9]*" min="13" max="100"></div>
+    </div>
+    <span class="lbl2">Activity</span>
+    <select id="eAct"></select>
+    <span class="lbl2">Goal</span>
+    <select id="eGoal"></select>
+    <div class="card" style="background:var(--card2)" id="estOut"></div>
+    <div class="sub" id="estNote" style="margin:-2px 0 12px"></div>
+    <button class="primary" id="estApply">Use these targets</button>
+  </div>
+</dialog>
+
 <dialog id="setD">
   <div class="dhead"><b>Daily targets</b><button id="setX" class="icon">✕</button></div>
   <div class="dbody">
+    <button class="ghost" id="estBtn" style="margin:0 0 14px">Estimate from height &amp; weight</button>
     <div class="frow">
       <div><span class="lbl2">Calories</span><input id="tK" type="number" inputmode="numeric"></div>
       <div><span class="lbl2">Protein (g)</span><input id="tP" type="number" inputmode="numeric"></div>
@@ -1419,6 +1442,102 @@ $('bdList').addEventListener('click', async e=>{
   await db.metrics.delete(Number(b.dataset.mdel));
   renderBody(false);
 });
+/* ───────── Target estimator ─────────
+   Calories: Mifflin-St Jeor BMR × activity factor = maintenance (TDEE), plus a goal adjustment
+   (≈3,500 kcal per lb, so ±500/day ≈ ±1 lb/week). Protein per lb of bodyweight; fat 25% of calories
+   (at least 0.3 g/lb); carbs fill the rest. */
+const ACTIVITY = [
+  [1.2,'Sedentary — desk job, little exercise'],
+  [1.375,'Light — training 1–3 days/week'],
+  [1.55,'Moderate — training 3–5 days/week'],
+  [1.725,'Very active — training 6–7 days/week'],
+  [1.9,'Extra active — physical job + training']
+];
+const GOALS = {
+  cut:      {label:'Cut — lose ~1 lb/week',         kcal:-500, pPerLb:1.0},
+  slowcut:  {label:'Slow cut — lose ~0.5 lb/week',  kcal:-250, pPerLb:1.0},
+  maintain: {label:'Maintain',                      kcal:0,    pPerLb:0.8},
+  leanbulk: {label:'Lean bulk — gain ~0.5 lb/week', kcal:250,  pPerLb:0.8},
+  bulk:     {label:'Bulk — gain ~1 lb/week',        kcal:500,  pPerLb:0.8}
+};
+let estResult = null;
+
+function estimate(){
+  const ft = parseFloat($('eFt').value), inch = parseFloat($('eIn').value)||0, lb = parseFloat($('eLb').value);
+  const age = parseFloat($('eAge').value), sex = $('eSex').value, act = parseFloat($('eAct').value);
+  const g = GOALS[$('eGoal').value];
+  if(!(ft>0) || !(lb>0) || !(age>0) || !g) return null;
+  const kg = lb*0.45359237, cm = (ft*12+inch)*2.54, m = cm/100;
+  const bmr = 10*kg + 6.25*cm - 5*age + (sex==='m' ? 5 : -161);
+  const tdee = bmr*act;
+  const notes = [];
+  let kcal = Math.round((tdee + g.kcal)/10)*10;
+  const floor = sex==='m' ? 1500 : 1200;
+  if(kcal < floor){ kcal = floor; notes.push(`Raised to a ${floor} cal minimum — going lower isn’t advisable without supervision.`); }
+  // At BMI ≥ 30, base protein on the weight at BMI 25 so it isn't inflated by body fat.
+  const bmi = kg/(m*m);
+  let pLb = lb;
+  if(bmi >= 30){ pLb = 25*m*m/0.45359237; notes.push(`Protein based on ${Math.round(pLb)} lb (BMI 25 for your height), since BMI is ${bmi.toFixed(0)}.`); }
+  const protein = Math.round(pLb*g.pPerLb);
+  const fat = Math.round(Math.max(kcal*0.25/9, 0.3*pLb));
+  const carbs = Math.max(0, Math.round((kcal - protein*4 - fat*9)/4));
+  return {bmr:Math.round(bmr), tdee:Math.round(tdee/10)*10, kcal, protein, carbs, fat, goal:g, notes};
+}
+
+function renderEst(){
+  const e = estResult = estimate();
+  if(!e){
+    $('estOut').innerHTML = `<span class="sub">Enter height, weight and age.</span>`;
+    $('estNote').textContent = '';
+    $('estApply').disabled = true; $('estApply').style.opacity = .5;
+    return;
+  }
+  const diff = e.kcal - e.tdee;
+  $('estOut').innerHTML = `
+    <div class="calrow"><div><span class="big">${e.kcal}</span> <span class="of">cal / day</span></div></div>
+    <div class="macros" style="margin-top:12px">
+      <div class="m"><div class="lbl">Protein</div><div class="val">${e.protein}<small> g</small></div></div>
+      <div class="m"><div class="lbl">Carbs</div><div class="val">${e.carbs}<small> g</small></div></div>
+      <div class="m"><div class="lbl">Fat</div><div class="val">${e.fat}<small> g</small></div></div>
+    </div>
+    <div class="sub" style="margin-top:12px">Maintenance ≈ ${e.tdee} cal (BMR ${e.bmr})${diff ? ` · ${diff>0?'+':'−'}${Math.abs(diff)} for your goal` : ''}</div>`;
+  $('estNote').textContent = [...e.notes,
+    'This is a starting point. After 2–3 weeks, compare the 7-day average on the Body tab with the goal and adjust calories by 100–200.'].join(' ');
+  $('estApply').disabled = false; $('estApply').style.opacity = 1;
+}
+
+$('estBtn').onclick = async()=>{
+  $('eAct').innerHTML = ACTIVITY.map(([v,l])=>`<option value="${v}">${l}</option>`).join('');
+  $('eGoal').innerHTML = Object.entries(GOALS).map(([k,g])=>`<option value="${k}">${g.label}</option>`).join('');
+  const p = (await db.meta.get('profile'))?.value || {};
+  $('eFt').value = p.ft ?? ''; $('eIn').value = p.inch ?? '';
+  $('eSex').value = p.sex || 'm'; $('eAge').value = p.age ?? '';
+  $('eAct').value = String(p.act || 1.55); $('eGoal').value = p.goal || 'maintain';
+  // Weight: the Body tab's 7-day average if there is one, else the latest weigh-in, else what was saved.
+  const ms = await db.metrics.orderBy('date').reverse().toArray();
+  const avg = avgW(ms.filter(m=>m.date>daysAgo(7)));
+  const latest = ms.find(m=>m.weight>0);
+  $('eLb').value = avg!=null ? r1(avg) : latest ? latest.weight : (p.lb ?? '');
+  renderEst();
+  $('estD').showModal();
+};
+['eFt','eIn','eLb','eAge'].forEach(id=>$(id).oninput = renderEst);
+['eSex','eAct','eGoal'].forEach(id=>$(id).onchange = renderEst);
+$('estX').onclick = ()=>$('estD').close();
+$('estApply').onclick = async()=>{
+  const e = estResult; if(!e) return;
+  targets = {kcal:e.kcal, protein:e.protein, carbs:e.carbs, fat:e.fat};
+  await db.meta.put({key:'targets', value:targets});
+  await db.meta.put({key:'profile', value:{
+    ft:parseFloat($('eFt').value), inch:parseFloat($('eIn').value)||0, lb:parseFloat($('eLb').value),
+    sex:$('eSex').value, age:parseFloat($('eAge').value), act:parseFloat($('eAct').value), goal:$('eGoal').value
+  }});
+  // Reflect in the targets dialog underneath, then refresh the Food tab.
+  $('tK').value = targets.kcal; $('tP').value = targets.protein; $('tC').value = targets.carbs; $('tF').value = targets.fat;
+  $('estD').close();
+  render();
+};
+
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
 
 if('serviceWorker' in navigator){
