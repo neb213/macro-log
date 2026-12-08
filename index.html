@@ -94,12 +94,13 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
 .exhead .t{font-weight:600}
 .exhead .k{color:var(--dim);font-size:13px;margin-left:8px}
 .last{color:var(--dim);font-size:14px;margin-top:3px}
-.srow{display:grid;grid-template-columns:30px 1fr 16px 1fr;align-items:center;gap:8px;
-  padding:7px 16px}
+.srow{display:grid;grid-template-columns:30px 1fr 16px 1fr 40px;align-items:center;gap:8px;
+  padding:7px 8px 7px 16px}
+.srow .del{height:48px;padding:0}
 .srow input{margin:0;text-align:center;font-size:18px;padding:12px 6px;min-height:48px}
 .srow input::placeholder{color:var(--dim);opacity:.6}
 .srow .sn,.srow .x{color:var(--dim);text-align:center;font-weight:600}
-.shead{padding:0 16px;font-size:12px}
+.shead{padding:0 8px 0 16px;font-size:12px}
 .shead span{color:var(--dim);text-align:center}
 .addset{display:block;width:100%;padding:14px;color:var(--cal);font-weight:600;font-size:15px;
   border-top:1px solid var(--line);margin-top:7px}
@@ -475,12 +476,13 @@ $('tSave').onclick = async()=>{
 const EX_SEED = [
   // name, muscleGroup, defaultSets, repLow, repHigh
   ['Lat pulldown (wide)','Back',3,8,12],
-  ['Seated cable row','Back',3,10,12],
-  ['Chest-supported row','Back',2,10,12],
+  ['Seated cable row','Back',3,10,12],   // no longer programmed; kept so history resolves
+  ['Chest-supported row','Back',3,10,12],
   ['Reverse cable fly','Shoulders',2,15,20],
+  ['Machine shoulder press','Shoulders',3,8,12],
   ['Tricep pushdown','Triceps',3,10,15],
   ['Overhead rope extension','Triceps',2,10,15],
-  ['Lateral raises','Shoulders',3,12,20],
+  ['Cable lateral raise','Shoulders',3,12,20],
   ['Chest press','Chest',3,8,12],
   ['Incline press','Chest',3,8,12],
   ['Pec deck','Chest',2,12,15],
@@ -494,10 +496,10 @@ const EX_SEED = [
   ['Weighted leg raise crunch','Core',3,null,null]
 ];
 const DAYS = {
-  'Back/Tri': ['Lat pulldown (wide)','Seated cable row','Chest-supported row','Reverse cable fly',
-               'Tricep pushdown','Overhead rope extension','Lateral raises'],
+  'Back/Tri': ['Lat pulldown (wide)','Chest-supported row','Reverse cable fly',
+               'Machine shoulder press','Tricep pushdown','Overhead rope extension','Cable lateral raise'],
   'Chest/Bi': ['Chest press','Incline press','Pec deck','Bayesian curl','Preacher curl',
-               'Lateral raises'],
+               'Cable lateral raise'],
   'Legs':     ['Smith squat','Leg press','Leg extension','Seated leg curl','Calf raise',
                'Weighted leg raise crunch']
 };
@@ -511,6 +513,19 @@ async function bootTrain(){
       name:e[0], muscleGroup:e[1], defaultSets:e[2], repLow:e[3], repHigh:e[4]
     })));
     await db.meta.put({key:'exSeeded',value:true});
+  }
+  // Existing installs: apply renames (keeps the same id, so history carries over), then add new exercises.
+  const RENAMES = [['Lateral raises','Cable lateral raise']];
+  for(const [from,to] of RENAMES){
+    const old = await db.exercises.where('name').equals(from).first();
+    if(old && !(await db.exercises.where('name').equals(to).count())) await db.exercises.update(old.id,{name:to});
+  }
+  // EX_SEED is the source of truth for programming: add missing exercises, sync sets/reps on existing ones.
+  const have = new Map((await db.exercises.toArray()).map(e=>[e.name,e]));
+  for(const [name,muscleGroup,defaultSets,repLow,repHigh] of EX_SEED){
+    const e = have.get(name), want = {muscleGroup, defaultSets, repLow, repHigh};
+    if(!e) await db.exercises.add({name, ...want});
+    else if(Object.keys(want).some(k=>e[k]!==want[k])) await db.exercises.update(e.id, want);
   }
   const saved = localStorage.getItem('tab');
   showTab(['train','body'].includes(saved) ? saved : 'food');
@@ -548,6 +563,7 @@ function setRow(exId, n, cur, prev){
     <input class="w" type="number" inputmode="decimal" step="any" placeholder="${prev ? wFmt(prev.weight) : 'lb'}" value="${v(cur&&cur.weight)}">
     <span class="x">×</span>
     <input class="r" type="number" inputmode="numeric" pattern="[0-9]*" placeholder="${prev ? prev.reps : 'reps'}" value="${v(cur&&cur.reps)}">
+    <button class="del" data-rmset aria-label="Remove set ${n}">×</button>
   </div>`;
 }
 
@@ -581,7 +597,9 @@ async function renderTrain(){
   box.innerHTML = exs.map(e=>{
     const prev = lastMap[e.id];
     const mine = cur.filter(s=>s.exerciseId===e.id);
-    const count = Math.max(e.defaultSets, ...mine.map(s=>s.setNumber));
+    // Per-workout count (set by + Set / remove) wins over the default, but never hides logged sets.
+    const saved = (w.setCounts||{})[e.id];
+    const count = Math.max(saved ?? e.defaultSets, ...mine.map(s=>s.setNumber));
     const range = e.repLow ? `${e.defaultSets}×${e.repLow}-${e.repHigh}` : `${e.defaultSets} sets`;
     const rows = [];
     for(let n=1;n<=count;n++){
@@ -592,7 +610,7 @@ async function renderTrain(){
         <div><span class="t">${e.name}</span><span class="k">${range}</span></div>
         <div class="last">${prev.length ? 'Last: '+prev.map(s=>`${wFmt(s.weight)} × ${s.reps}`).join(', ') : 'Last: —'}</div>
       </div>
-      <div class="srow shead"><span>Set</span><span>lb</span><span></span><span>Reps</span></div>
+      <div class="srow shead"><span>Set</span><span>lb</span><span></span><span>Reps</span><span></span></div>
       <div class="sets">${rows.join('')}</div>
       <button class="addset" data-addset="${e.id}">+ Set</button>
     </div>`;
@@ -612,6 +630,34 @@ function saveSet(row){
     if(ex) await db.sets.update(ex.id,{weight,reps});
     else await db.sets.add({workoutId:wid, exerciseId:exId, setNumber:n, weight, reps});
   }).catch(err=>console.error(err));
+}
+
+// Remember how many set rows an exercise has in this workout (queued behind pending set writes).
+function saveSetCount(exId, n){
+  const wid = activeW;
+  wq = wq.then(async()=>{
+    const w = await db.workouts.get(wid);
+    if(w) await db.workouts.update(wid, {setCounts:{...(w.setCounts||{}), [exId]:n}});
+  }).catch(err=>console.error(err));
+  return wq;
+}
+
+async function removeSet(row){
+  const exId = Number(row.dataset.ex), n = Number(row.dataset.n), wid = activeW;
+  const hasData = row.querySelector('.w').value!=='' || row.querySelector('.r').value!=='';
+  if(hasData && !confirm(`Remove set ${n}?`)) return;
+  const rows = row.parentElement.children.length;
+  wq = wq.then(async()=>{
+    const mine = await db.sets.where('workoutId').equals(wid).filter(s=>s.exerciseId===exId).toArray();
+    for(const s of mine){
+      if(s.setNumber===n) await db.sets.delete(s.id);
+      else if(s.setNumber>n) await db.sets.update(s.id, {setNumber:s.setNumber-1});  // keep numbering contiguous
+    }
+  }).catch(err=>console.error(err));
+  await saveSetCount(exId, rows-1);
+  const y = window.scrollY;
+  await renderTrain();
+  window.scrollTo(0, y);
 }
 
 async function startWorkout(dayName){
@@ -648,8 +694,11 @@ $('train').addEventListener('click', e=>{
     const n = sets.children.length + 1;
     sets.insertAdjacentHTML('beforeend', setRow(exId, n, null, (lastMap[exId]||[]).find(s=>s.setNumber===n)));
     sets.lastElementChild.querySelector('.w').focus();
+    saveSetCount(exId, n);
     return;
   }
+  const rm = e.target.closest('[data-rmset]');
+  if(rm) return removeSet(rm.closest('.srow'));
   if(e.target.id==='trDone') finishWorkout();
 });
 $('trFinish').onclick = finishWorkout;
@@ -850,7 +899,7 @@ document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>showTab(b.dat
 
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('./sw.js',{scope:'./'}).then(reg=>{
+    navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(reg=>{
       // Only offer an update when a previous version is already controlling the page.
       const offer = w => {
         if(!w || !navigator.serviceWorker.controller) return;
@@ -861,6 +910,10 @@ if('serviceWorker' in navigator){
         };
       };
       if(reg.waiting) offer(reg.waiting);  // found on an earlier visit, still waiting
+      // iOS home-screen apps resume without navigating, so check for updates on return to foreground.
+      document.addEventListener('visibilitychange', ()=>{
+        if(document.visibilityState==='visible') reg.update().catch(()=>{});
+      });
       reg.addEventListener('updatefound', ()=>{
         const nw = reg.installing;
         if(!nw) return;
