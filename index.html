@@ -90,6 +90,21 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
   text-align:left;margin-top:10px}
 .dayb b{font-size:18px;font-weight:600;display:block}
 .dayb span{color:var(--dim);font-size:13px}
+.dayrow{display:flex;gap:8px;margin-top:10px}
+.dayrow .dayb{margin-top:0;flex:1}
+.dayedit{background:var(--card2);border-radius:12px;padding:0 18px;color:var(--cal);font-weight:600}
+/* exercise library + day editor */
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:10px;margin-bottom:2px;-webkit-overflow-scrolling:touch}
+.chip{background:var(--card2);border-radius:16px;padding:8px 13px;font-size:13px;white-space:nowrap;color:var(--dim)}
+.chip.on{background:var(--cal);color:#fff;font-weight:600}
+.indone{color:var(--ok);font-size:13px;font-weight:600;white-space:nowrap}
+.mv{display:flex;gap:2px;flex-shrink:0}
+.mv button{width:40px;height:44px;border-radius:9px;color:var(--dim);font-size:17px}
+.mv button:disabled{opacity:.25}
+.mv .del{color:var(--warn);font-size:21px}
+.frow3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+#elList .frow2 .add{flex-shrink:0;margin-left:10px}
+#elList .frow2 .del{flex-shrink:0;padding:10px 12px}
 .exhead{padding:14px 16px 10px}
 .exhead .t{font-weight:600}
 .exhead .k{color:var(--dim);font-size:13px;margin-left:8px}
@@ -215,6 +230,39 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
   <button data-tab="train">Train</button>
   <button data-tab="body">Body</button>
 </nav>
+
+<dialog id="dayEd">
+  <div class="dhead"><b id="deTitle">Edit day</b><button id="deX" class="icon">✕</button></div>
+  <div class="dbody">
+    <div class="flist" id="deList" style="margin-bottom:12px"></div>
+    <button class="primary" id="deAdd">+ Add exercise</button>
+  </div>
+</dialog>
+
+<dialog id="exLib">
+  <div class="dhead"><b id="elTitle">Exercise library</b><button id="elX" class="icon">✕</button></div>
+  <div class="dbody">
+    <input id="elQ" type="search" placeholder="Search exercises…" autocomplete="off">
+    <div class="chips" id="elChips"></div>
+    <div class="flist" id="elList"></div>
+    <button class="ghost" id="elNew" style="margin-top:14px">+ Create exercise</button>
+  </div>
+</dialog>
+
+<dialog id="exNew">
+  <div class="dhead"><b>New exercise</b><button id="enX" class="icon">✕</button></div>
+  <div class="dbody">
+    <span class="lbl2">Name</span><input id="enName" autocomplete="off">
+    <span class="lbl2">Muscle group</span><select id="enGroup"></select>
+    <div class="frow3">
+      <div><span class="lbl2">Sets</span><input id="enSets" type="number" inputmode="numeric" pattern="[0-9]*" min="1"></div>
+      <div><span class="lbl2">Reps from</span><input id="enLo" type="number" inputmode="numeric" pattern="[0-9]*" min="1"></div>
+      <div><span class="lbl2">Reps to</span><input id="enHi" type="number" inputmode="numeric" pattern="[0-9]*" min="1"></div>
+    </div>
+    <div class="sub" style="margin:-4px 0 12px">Leave reps blank for sets-only exercises (planks, carries).</div>
+    <button class="primary" id="enSave">Save</button>
+  </div>
+</dialog>
 
 <dialog id="pick">
   <div class="dhead"><b>Add food</b><button id="pickX" class="icon">✕</button></div>
@@ -522,28 +570,64 @@ $('tSave').onclick = async()=>{
 };
 
 /* ───────── Training ───────── */
+const MUSCLE_GROUPS = ['Chest','Back','Shoulders','Biceps','Triceps','Forearms','Quads','Hamstrings','Glutes','Calves','Core'];
+// Built-in exercise library. name, muscleGroup, defaultSets, repLow, repHigh (null reps = sets only).
 const EX_SEED = [
-  // name, muscleGroup, defaultSets, repLow, repHigh
-  ['Lat pulldown (wide)','Back',3,8,12],
-  ['Seated cable row','Back',3,10,12],   // no longer programmed; kept so history resolves
-  ['Chest-supported row','Back',3,10,12],
-  ['Reverse cable fly','Shoulders',2,15,20],
-  ['Machine shoulder press','Shoulders',3,8,12],
-  ['Tricep pushdown','Triceps',3,10,15],
-  ['Overhead rope extension','Triceps',2,10,15],
-  ['Cable lateral raise','Shoulders',3,12,20],
-  ['Chest press','Chest',3,8,12],
-  ['Incline press','Chest',3,8,12],
-  ['Pec deck','Chest',2,12,15],
-  ['Bayesian curl','Biceps',3,10,15],
-  ['Preacher curl','Biceps',3,10,15],
-  ['Smith squat','Legs',3,6,10],
-  ['Leg press','Legs',3,8,12],
-  ['Leg extension','Legs',3,10,15],
-  ['Seated leg curl','Legs',4,10,15],
-  ['Calf raise','Legs',4,10,15],
-  ['Weighted leg raise crunch','Core',3,null,null]
+  // Chest
+  ['Chest press','Chest',3,8,12], ['Incline press','Chest',3,8,12], ['Pec deck','Chest',2,12,15],
+  ['Barbell bench press','Chest',3,6,10], ['Incline barbell bench press','Chest',3,6,10],
+  ['Dumbbell bench press','Chest',3,8,12], ['Incline dumbbell press','Chest',3,8,12],
+  ['Decline bench press','Chest',3,8,12], ['Smith machine bench press','Chest',3,8,12],
+  ['Cable crossover','Chest',3,12,15], ['Low-to-high cable fly','Chest',3,12,15],
+  ['Dumbbell fly','Chest',3,10,15], ['Push-up','Chest',3,10,20], ['Dips (chest)','Chest',3,8,12],
+  // Back
+  ['Lat pulldown (wide)','Back',3,8,12], ['Seated cable row','Back',3,10,12], ['Chest-supported row','Back',3,10,12],
+  ['Close-grip lat pulldown','Back',3,8,12], ['Pull-up','Back',3,6,10], ['Chin-up','Back',3,6,10],
+  ['Assisted pull-up','Back',3,8,12], ['Barbell row','Back',3,6,10], ['Dumbbell row','Back',3,8,12],
+  ['T-bar row','Back',3,8,12], ['Machine row','Back',3,8,12], ['Straight-arm pulldown','Back',3,12,15],
+  ['Deadlift','Back',3,3,6], ['Rack pull','Back',3,5,8], ['Back extension','Back',3,10,15], ['Shrug','Back',3,10,15],
+  // Shoulders
+  ['Machine shoulder press','Shoulders',3,8,12], ['Cable lateral raise','Shoulders',3,12,20],
+  ['Reverse cable fly','Shoulders',2,15,20], ['Overhead press','Shoulders',3,6,10],
+  ['Seated dumbbell shoulder press','Shoulders',3,8,12], ['Arnold press','Shoulders',3,8,12],
+  ['Dumbbell lateral raise','Shoulders',3,12,20], ['Machine lateral raise','Shoulders',3,12,20],
+  ['Reverse pec deck','Shoulders',3,15,20], ['Face pull','Shoulders',3,12,20],
+  ['Front raise','Shoulders',3,10,15], ['Upright row','Shoulders',3,10,15],
+  // Biceps
+  ['Bayesian curl','Biceps',3,10,15], ['Preacher curl','Biceps',3,10,15], ['Barbell curl','Biceps',3,8,12],
+  ['EZ-bar curl','Biceps',3,8,12], ['Dumbbell curl','Biceps',3,10,15], ['Hammer curl','Biceps',3,10,15],
+  ['Incline dumbbell curl','Biceps',3,10,15], ['Cable curl','Biceps',3,10,15],
+  ['Concentration curl','Biceps',3,10,15], ['Spider curl','Biceps',3,10,15],
+  // Triceps
+  ['Tricep pushdown','Triceps',3,10,15], ['Overhead rope extension','Triceps',2,10,15],
+  ['Skull crusher','Triceps',3,8,12], ['Close-grip bench press','Triceps',3,6,10], ['Dips (triceps)','Triceps',3,8,12],
+  ['Overhead dumbbell extension','Triceps',3,10,15], ['Single-arm cable pushdown','Triceps',3,10,15],
+  ['JM press','Triceps',3,8,12], ['Tricep kickback','Triceps',3,12,15],
+  // Forearms
+  ['Wrist curl','Forearms',3,12,20], ['Reverse wrist curl','Forearms',3,12,20],
+  ['Reverse curl','Forearms',3,10,15], ["Farmer's carry",'Forearms',3,null,null],
+  // Quads
+  ['Smith squat','Quads',3,6,10], ['Leg press','Quads',3,8,12], ['Leg extension','Quads',3,10,15],
+  ['Back squat','Quads',3,5,8], ['Front squat','Quads',3,5,8], ['Hack squat','Quads',3,8,12],
+  ['Pendulum squat','Quads',3,8,12], ['Bulgarian split squat','Quads',3,8,12], ['Walking lunge','Quads',3,10,12],
+  ['Goblet squat','Quads',3,10,15], ['Step-up','Quads',3,10,12],
+  // Hamstrings
+  ['Seated leg curl','Hamstrings',4,10,15], ['Lying leg curl','Hamstrings',3,10,15],
+  ['Romanian deadlift','Hamstrings',3,6,10], ['Stiff-leg deadlift','Hamstrings',3,8,12],
+  ['Nordic curl','Hamstrings',3,5,8], ['Good morning','Hamstrings',3,8,12],
+  // Glutes
+  ['Hip thrust','Glutes',3,8,12], ['Glute bridge','Glutes',3,10,15], ['Cable kickback','Glutes',3,12,15],
+  ['Hip abduction machine','Glutes',3,12,20], ['Hip adduction machine','Glutes',3,12,20],
+  // Calves
+  ['Calf raise','Calves',4,10,15], ['Seated calf raise','Calves',3,12,20],
+  ['Standing calf raise','Calves',3,10,15], ['Leg press calf raise','Calves',3,12,20],
+  // Core
+  ['Weighted leg raise crunch','Core',3,null,null], ['Hanging leg raise','Core',3,10,15],
+  ['Cable crunch','Core',3,10,15], ['Machine crunch','Core',3,10,15], ['Ab wheel rollout','Core',3,8,12],
+  ['Decline sit-up','Core',3,10,15], ['Russian twist','Core',3,15,20], ['Pallof press','Core',3,10,12],
+  ['Plank','Core',3,null,null]
 ];
+// Starting program for new installs and the one-time migration; after that the program lives in meta 'program'.
 const DAYS = {
   'Back/Tri': ['Lat pulldown (wide)','Chest-supported row','Reverse cable fly',
                'Machine shoulder press','Tricep pushdown','Overhead rope extension','Cable lateral raise'],
@@ -552,6 +636,7 @@ const DAYS = {
   'Legs':     ['Smith squat','Leg press','Leg extension','Seated leg curl','Calf raise',
                'Weighted leg raise crunch']
 };
+let program = {};        // dayName -> [exerciseId] (editable; stored in meta 'program')
 let activeW = null;      // id of the workout being logged
 let lastMap = {};        // exerciseId -> sets from previous session
 let wq = Promise.resolve(); // serialises set writes
@@ -569,12 +654,23 @@ async function bootTrain(){
     const old = await db.exercises.where('name').equals(from).first();
     if(old && !(await db.exercises.where('name').equals(to).count())) await db.exercises.update(old.id,{name:to});
   }
-  // EX_SEED is the source of truth for programming: add missing exercises, sync sets/reps on existing ones.
+  // EX_SEED is the source of truth for built-in exercises: add missing ones, sync sets/reps on existing ones.
+  // Custom exercises aren't in EX_SEED and are never touched; a removed (hidden) built-in stays hidden.
   const have = new Map((await db.exercises.toArray()).map(e=>[e.name,e]));
+  const toAdd = [];
   for(const [name,muscleGroup,defaultSets,repLow,repHigh] of EX_SEED){
     const e = have.get(name), want = {muscleGroup, defaultSets, repLow, repHigh};
-    if(!e) await db.exercises.add({name, ...want});
+    if(!e) toAdd.push({name, ...want});
     else if(Object.keys(want).some(k=>e[k]!==want[k])) await db.exercises.update(e.id, want);
+  }
+  if(toAdd.length) await db.exercises.bulkAdd(toAdd);
+  // Day programs: built once from DAYS (by name → id), then edited in the app.
+  const prog = await db.meta.get('program');
+  if(prog) program = prog.value;
+  else {
+    const byName = new Map((await db.exercises.toArray()).map(e=>[e.name,e.id]));
+    program = Object.fromEntries(Object.entries(DAYS).map(([d,ns])=>[d, ns.map(n=>byName.get(n)).filter(Boolean)]));
+    await saveProgram();
   }
   const saved = localStorage.getItem('tab');
   showTab(['train','body'].includes(saved) ? saved : 'food');
@@ -626,8 +722,10 @@ async function renderTrain(){
     $('trTitle').textContent = 'Train';
     $('trSub').textContent = 'Pick today\'s session';
     $('trFinish').hidden = true;
-    box.innerHTML = Object.keys(DAYS).map(d=>`<button class="dayb" data-day="${d}">
-      <b>${d}</b><span>${DAYS[d].length} exercises</span></button>`).join('');
+    box.innerHTML = Object.keys(program).map(d=>`<div class="dayrow">
+      <button class="dayb" data-day="${esc(d)}"><b>${esc(d)}</b><span>${program[d].length} exercises</span></button>
+      <button class="dayedit" data-editday="${esc(d)}">Edit</button></div>`).join('') +
+      `<button class="ghost" id="libBtn" style="margin-top:16px">Exercise library</button>`;
     return;
   }
 
@@ -636,9 +734,12 @@ async function renderTrain(){
   $('trSub').textContent = parseD(w.date).toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'});
   $('trFinish').hidden = false;
 
-  const exMap = new Map((await db.exercises.toArray()).map(e=>[e.name,e]));
-  const exs = DAYS[w.dayName].map(n=>exMap.get(n)).filter(Boolean);
+  const exById = new Map((await db.exercises.toArray()).map(e=>[e.id,e]));
   const cur = await db.sets.where('workoutId').equals(w.id).toArray();
+  // The day's program, plus anything with sets logged in this workout that has since been removed from it.
+  const ids = [...(program[w.dayName]||[])];
+  cur.forEach(s=>{ if(!ids.includes(s.exerciseId)) ids.push(s.exerciseId); });
+  const exs = ids.map(id=>exById.get(id)).filter(Boolean);
   const lasts = await Promise.all(exs.map(e=>lastFor(e.id, w.id)));
   lastMap = {};
   exs.forEach((e,i)=>lastMap[e.id] = lasts[i] || []);
@@ -656,14 +757,16 @@ async function renderTrain(){
     }
     return `<div class="meal">
       <div class="exhead">
-        <div><span class="t">${e.name}</span><span class="k">${range}</span></div>
+        <div><span class="t">${esc(e.name)}</span><span class="k">${range}</span></div>
         <div class="last">${prev.length ? 'Last: '+prev.map(s=>`${wFmt(s.weight)} × ${s.reps}`).join(', ') : 'Last: —'}</div>
       </div>
       <div class="srow shead"><span>Set</span><span>lb</span><span></span><span>Reps</span><span></span></div>
       <div class="sets">${rows.join('')}</div>
       <button class="addset" data-addset="${e.id}">+ Set</button>
     </div>`;
-  }).join('') + `<button class="primary" id="trDone" style="margin-bottom:16px">Finish workout</button>`;
+  }).join('') + (exs.length ? '' : `<div class="card sub">No exercises in this day yet.</div>`) +
+    `<button class="ghost" id="trEdit" style="margin:0 0 10px">Edit exercises</button>` +
+    `<button class="primary" id="trDone" style="margin-bottom:16px">Finish workout</button>`;
 }
 
 function saveSet(row){
@@ -748,9 +851,137 @@ $('train').addEventListener('click', e=>{
   }
   const rm = e.target.closest('[data-rmset]');
   if(rm) return removeSet(rm.closest('.srow'));
+  const ed = e.target.closest('[data-editday]');
+  if(ed) return openDayEd(ed.dataset.editday);
+  if(e.target.id==='trEdit'){ const w = $('trTitle').textContent; return openDayEd(w); }
+  if(e.target.id==='libBtn') return openLib(null);
   if(e.target.id==='trDone') finishWorkout();
 });
 $('trFinish').onclick = finishWorkout;
+
+/* ───────── Exercise library + day editor ───────── */
+let libDay = null;       // null = browsing the library; otherwise the day exercises get added to
+let libGroup = 'All';
+let edDay = null;        // day open in the day editor
+const repTxt = e => e.repLow ? `${e.defaultSets}×${e.repLow}-${e.repHigh}` : `${e.defaultSets} sets`;
+const grpIdx = g => { const i = MUSCLE_GROUPS.indexOf(g); return i<0 ? 99 : i; };
+
+async function saveProgram(){ await db.meta.put({key:'program', value:program}); }
+
+// Re-draw the Train tab after edits, keeping the scroll position.
+async function refreshTrain(){
+  if($('trainView').hidden) return;
+  const y = window.scrollY; await renderTrain(); window.scrollTo(0, y);
+}
+
+// Day editor: the day's exercises in order, with move up/down and remove.
+async function openDayEd(day){
+  if(!program[day]) return;
+  edDay = day;
+  $('deTitle').textContent = `Edit ${day}`;
+  await renderDayEd();
+  if(!$('dayEd').open) $('dayEd').showModal();
+}
+async function renderDayEd(){
+  const exById = new Map((await db.exercises.toArray()).map(e=>[e.id,e]));
+  const ids = program[edDay] = program[edDay].filter(id=>exById.has(id));
+  $('deList').innerHTML = ids.map((id,i)=>{ const e = exById.get(id); return `<div class="frow2">
+    <div class="n"><b>${esc(e.name)}</b><span>${esc(e.muscleGroup||'')} · ${repTxt(e)}</span></div>
+    <div class="mv">
+      <button data-up="${i}" aria-label="Move up" ${i===0?'disabled':''}>↑</button>
+      <button data-dn="${i}" aria-label="Move down" ${i===ids.length-1?'disabled':''}>↓</button>
+      <button class="del" data-rm="${i}" aria-label="Remove">×</button>
+    </div></div>`; }).join('') || `<div class="empty">No exercises — add some below.</div>`;
+}
+$('deList').addEventListener('click', async e=>{
+  const b = e.target.closest('button'); if(!b || b.disabled) return;
+  const ids = program[edDay];
+  if(b.dataset.up!=null){ const i=+b.dataset.up; [ids[i-1],ids[i]] = [ids[i],ids[i-1]]; }
+  else if(b.dataset.dn!=null){ const i=+b.dataset.dn; [ids[i+1],ids[i]] = [ids[i],ids[i+1]]; }
+  else if(b.dataset.rm!=null){ ids.splice(+b.dataset.rm, 1); }   // history is untouched; re-add any time
+  else return;
+  await saveProgram(); renderDayEd();
+});
+$('deAdd').onclick = ()=>openLib(edDay);
+$('deX').onclick = ()=>$('dayEd').close();
+$('dayEd').addEventListener('close', refreshTrain);
+
+// Library: browse (day = null) or pick exercises to add to a day.
+async function openLib(day){
+  libDay = day; libGroup = 'All';
+  $('elTitle').textContent = day ? `Add to ${day}` : 'Exercise library';
+  $('elQ').value = '';
+  await renderLib();
+  $('exLib').showModal();
+}
+async function renderLib(){
+  const all = (await db.exercises.toArray()).filter(e=>!e.hidden);
+  const groups = ['All', ...MUSCLE_GROUPS, ...new Set(all.map(e=>e.muscleGroup).filter(g=>g && !MUSCLE_GROUPS.includes(g)))];
+  $('elChips').innerHTML = groups.map(g=>`<button class="chip${g===libGroup?' on':''}" data-g="${esc(g)}">${esc(g)}</button>`).join('');
+  const term = $('elQ').value.trim().toLowerCase();
+  const inDay = new Set(libDay ? program[libDay] : []);
+  const xs = all.filter(e=>(libGroup==='All' || e.muscleGroup===libGroup) &&
+      (!term || e.name.toLowerCase().includes(term) || String(e.muscleGroup||'').toLowerCase().includes(term)))
+    .sort((a,b)=>grpIdx(a.muscleGroup)-grpIdx(b.muscleGroup) || a.name.localeCompare(b.name));
+  $('elList').innerHTML = xs.map(e=>`<div class="frow2">
+    <div class="n"><b>${esc(e.name)}</b><span>${esc(e.muscleGroup||'')} · ${repTxt(e)}${e.custom?' · custom':''}</span></div>
+    ${libDay ? (inDay.has(e.id) ? `<span class="indone">✓ Added</span>` : `<button class="add" data-libadd="${e.id}">+ Add</button>`)
+             : `<button class="del" data-libdel="${e.id}" aria-label="Remove from library">×</button>`}
+  </div>`).join('') || `<div class="empty">No matches</div>`;
+  $('elNew').textContent = term && !xs.length ? `+ Create “${$('elQ').value.trim()}”` : '+ Create exercise';
+}
+$('elQ').oninput = renderLib;
+$('elChips').addEventListener('click', e=>{ const c = e.target.closest('[data-g]'); if(c){ libGroup = c.dataset.g; renderLib(); } });
+$('elList').addEventListener('click', async e=>{
+  const add = e.target.closest('[data-libadd]');
+  if(add && libDay){
+    const id = Number(add.dataset.libadd);
+    if(!program[libDay].includes(id)){ program[libDay].push(id); await saveProgram(); }
+    return renderLib();
+  }
+  const del = e.target.closest('[data-libdel]');
+  if(del){
+    const ex = await db.exercises.get(Number(del.dataset.libdel));
+    if(!ex || !confirm(`Remove “${ex.name}” from the library? It’s also taken out of your days. Logged history is kept.`)) return;
+    // Soft delete: hidden, so past sets still resolve and the built-in list doesn't re-add it.
+    await db.exercises.update(ex.id, {hidden:true});
+    for(const d of Object.keys(program)) program[d] = program[d].filter(id=>id!==ex.id);
+    await saveProgram();
+    renderLib();
+  }
+});
+$('elX').onclick = ()=>$('exLib').close();
+$('exLib').addEventListener('close', ()=>{ if($('dayEd').open) renderDayEd(); else refreshTrain(); });
+
+// New (custom) exercise.
+$('elNew').onclick = ()=>{
+  $('enName').value = $('elQ').value.trim();
+  $('enGroup').innerHTML = MUSCLE_GROUPS.map(g=>`<option${g===libGroup?' selected':''}>${g}</option>`).join('');
+  $('enSets').value = 3; $('enLo').value = 8; $('enHi').value = 12;
+  $('exNew').showModal();
+};
+$('enX').onclick = ()=>$('exNew').close();
+$('enSave').onclick = async()=>{
+  const name = $('enName').value.replace(/[<>]/g,'').trim();
+  if(!name) return;
+  const sets = Math.max(1, parseInt($('enSets').value,10) || 3);
+  let lo = parseInt($('enLo').value,10), hi = parseInt($('enHi').value,10);
+  lo = lo>0 ? lo : null; hi = hi>0 ? hi : lo;
+  if(lo && hi && hi<lo) [lo,hi] = [hi,lo];
+  const existing = (await db.exercises.toArray()).find(e=>e.name.toLowerCase()===name.toLowerCase());
+  let id;
+  if(existing){
+    id = existing.id;
+    if(existing.hidden) await db.exercises.update(id, {hidden:false});   // bring a removed one back, history intact
+    else if(!libDay){ alert(`“${existing.name}” is already in the library.`); return; }
+  } else {
+    id = await db.exercises.add({name, muscleGroup:$('enGroup').value, defaultSets:sets, repLow:lo, repHigh:lo?hi:null, custom:true});
+  }
+  if(libDay && !program[libDay].includes(id)){ program[libDay].push(id); await saveProgram(); }
+  $('exNew').close();
+  $('elQ').value = '';
+  renderLib();
+};
 
 /* ───────── USDA FoodData Central lookup ─────────
    Search results report nutrients per 100 g (per 100 ml for some branded liquids).
