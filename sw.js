@@ -1,4 +1,4 @@
-const VERSION = 'v25';
+const VERSION = 'v27';
 const CACHE = 'macrolog-' + VERSION;
 
 const LOCAL = [

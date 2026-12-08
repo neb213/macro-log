@@ -233,7 +233,11 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
   <div class="dbody">
     <div id="scanLive">
       <video id="scanVid" playsinline muted autoplay></video>
-      <div class="sub" id="scanMsg">Point the camera at a barcode</div>
+      <div class="sub" id="scanMsg">Hold the barcode flat, 15–20 cm away, in good light</div>
+      <div class="qrow" style="margin-top:10px">
+        <input id="scanType" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Or type the barcode number">
+        <button id="scanTypeGo">Look up</button>
+      </div>
     </div>
     <div id="scanMiss" hidden>
       <b id="scanMissT"></b>
@@ -1032,13 +1036,20 @@ async function startScan(){
   const session = scanSession;
   $('scanMiss').hidden = true;
   $('scanLive').hidden = false;
-  $('scanMsg').textContent = 'Point the camera at a barcode';
+  $('scanMsg').textContent = 'Hold the barcode flat, 15–20 cm away, in good light';
+  $('scanType').value = '';
   if(!window.ZXingBrowser) return scanMiss('Scanner unavailable', 'The barcode library didn’t load — check your connection.');
   if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return scanMiss('No camera available', 'This browser can’t use the camera here.');
   try{
-    const reader = new ZXingBrowser.BrowserMultiFormatReader();
+    // Product barcodes only, and TRY_HARDER so 1D decoding scans many rows of each frame, not just a few.
+    // DecodeHintType isn't exported by the UMD build; 2 = POSSIBLE_FORMATS, 3 = TRY_HARDER (from the bundle's enum).
+    const F = ZXingBrowser.BarcodeFormat;
+    const hints = new Map([[2, [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E]], [3, true]]);
+    const reader = new ZXingBrowser.BrowserMultiFormatReader(hints, {delayBetweenScanAttempts:150});
     let got = false;
-    const ctl = await reader.decodeFromConstraints({audio:false, video:{facingMode:'environment'}}, $('scanVid'), result=>{
+    // Default streams are often 640×480: too few pixels per bar at a distance the camera can focus.
+    const video = {facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080}};
+    const ctl = await reader.decodeFromConstraints({audio:false, video}, $('scanVid'), result=>{
       if(!result || got || session!==scanSession) return;
       got = true;
       onScan(result.getText());
@@ -1046,6 +1057,12 @@ async function startScan(){
     // Dialog closed, or a code was already read, while the camera was starting: release it now.
     if(session!==scanSession || !$('scanD').open){ ctl.stop(); return; }
     scanCtl = ctl;
+    // Ask for continuous autofocus where supported (Android Chrome); silently ignored elsewhere.
+    try{
+      const track = $('scanVid').srcObject && $('scanVid').srcObject.getVideoTracks()[0];
+      const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+      if(caps.focusMode && caps.focusMode.includes('continuous')) await track.applyConstraints({advanced:[{focusMode:'continuous'}]});
+    }catch(e){}
   }catch(e){
     if(session!==scanSession) return;
     const denied = e && (e.name==='NotAllowedError' || e.name==='SecurityError');
@@ -1092,6 +1109,9 @@ document.addEventListener('visibilitychange', ()=>{ if(document.hidden && $('sca
 $('scanBtn').onclick = ()=>{ pendingBarcode = null; $('pick').close(); $('scanD').showModal(); startScan(); };
 $('scanX').onclick = $('scanCancel').onclick = ()=>{ pendingBarcode = null; $('scanD').close(); $('pick').showModal(); };
 $('scanAgain').onclick = ()=>{ pendingBarcode = null; startScan(); };
+// Typed fallback goes through the same path as a camera read (local match, then Open Food Facts).
+$('scanTypeGo').onclick = ()=>{ const v = $('scanType').value.replace(/\D/g,''); if(v) onScan(v); };
+$('scanType').addEventListener('keydown', e=>{ if(e.key==='Enter') $('scanTypeGo').onclick(); });
 $('scanByName').onclick = ()=>{   // keeps pendingBarcode so the food picked from search gets it
   $('scanD').close(); $('q').value = ''; listFoods(''); $('pick').showModal(); $('q').focus();
 };
