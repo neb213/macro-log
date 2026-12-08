@@ -1532,11 +1532,12 @@ const ACTIVITY = [
   [1.9,'Extra active — physical job + training']
 ];
 const GOALS = {
-  cut:      {label:'Cut — lose ~1 lb/week',         kcal:-500, pPerLb:1.0},
-  slowcut:  {label:'Slow cut — lose ~0.5 lb/week',  kcal:-250, pPerLb:1.0},
-  maintain: {label:'Maintain',                      kcal:0,    pPerLb:0.8},
-  leanbulk: {label:'Lean bulk — gain ~0.5 lb/week', kcal:250,  pPerLb:0.8},
-  bulk:     {label:'Bulk — gain ~1 lb/week',        kcal:500,  pPerLb:0.8}
+  // Cut and bulk both prioritise muscle, so they get more protein than maintenance.
+  cut:      {label:'Cut — lose ~1 lb/week',         kcal:-500, pPerLb:1.2},
+  slowcut:  {label:'Slow cut — lose ~0.5 lb/week',  kcal:-250, pPerLb:1.2},
+  maintain: {label:'Maintain',                      kcal:0,    pPerLb:1.0},
+  leanbulk: {label:'Lean bulk — gain ~0.5 lb/week', kcal:250,  pPerLb:1.2},
+  bulk:     {label:'Bulk — gain ~1 lb/week',        kcal:500,  pPerLb:1.2}
 };
 let estResult = null;
 
