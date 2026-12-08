@@ -186,10 +186,14 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
 <div id="trainView" hidden>
   <header>
     <div>
-      <h1 id="trTitle">Train</h1>
+      <h1 id="trTitle">Today</h1>
       <div class="sub" id="trSub"></div>
     </div>
-    <button class="icon" id="trFinish" hidden>Finish</button>
+    <div style="display:flex;gap:8px">
+      <button class="icon" id="trPrev">‹</button>
+      <button class="icon" id="trNext">›</button>
+      <button class="icon" id="trFinish" hidden>Finish</button>
+    </div>
   </header>
   <div class="wrap" id="train"></div>
 </div>
@@ -448,7 +452,7 @@ function dstr(d){
   return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 }
 function parseD(s){const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d);}
-function shift(n){const d=parseD(day);d.setDate(d.getDate()+n);day=dstr(d);render();}
+function shift(n){const d=parseD(day);d.setDate(d.getDate()+n);day=dstr(d);renderCurrent();}
 const $ = id => document.getElementById(id);
 const r = n => Math.round(n);
 
@@ -661,6 +665,7 @@ const DAYS = {
 };
 let program = {};        // dayName -> [exerciseId] (editable; stored in meta 'program')
 let activeW = null;      // id of the workout being logged
+let activeDayName = null;   // its day name (Back/Tri …), for the day editor
 let lastMap = {};        // exerciseId -> sets from previous session
 let wq = Promise.resolve(); // serialises set writes
 
@@ -695,6 +700,7 @@ async function bootTrain(){
     program = Object.fromEntries(Object.entries(DAYS).map(([d,ns])=>[d, ns.map(n=>byName.get(n)).filter(Boolean)]));
     await saveProgram();
   }
+  await closeStaleWorkout();   // e.g. a workout left open yesterday
   const saved = localStorage.getItem('tab');
   showTab(['train','body'].includes(saved) ? saved : 'food');
 }
@@ -712,13 +718,14 @@ function showTab(t){
 }
 
 // Sets from the most recent previous workout that included this exercise.
-async function lastFor(exId, curWid){
+// Only sessions before `cur`, so opening an older day shows what came before it, not after.
+async function lastFor(exId, cur){
   const ss = await db.sets.where('exerciseId').equals(exId).toArray();
   const byW = {};
-  ss.forEach(s=>{ if(s.workoutId!==curWid && s.reps>0) (byW[s.workoutId] ||= []).push(s); });
+  ss.forEach(s=>{ if(s.workoutId!==cur.id && s.reps>0) (byW[s.workoutId] ||= []).push(s); });
   const ids = Object.keys(byW).map(Number);
   if(!ids.length) return null;
-  const ws = (await db.workouts.bulkGet(ids)).filter(Boolean)
+  const ws = (await db.workouts.bulkGet(ids)).filter(w=>w && (w.date<cur.date || (w.date===cur.date && w.id<cur.id)))
     .sort((a,b)=>b.date.localeCompare(a.date) || b.id-a.id);
   return ws.length ? byW[ws[0].id].sort((a,b)=>a.setNumber-b.setNumber) : null;
 }
@@ -736,25 +743,34 @@ function setRow(exId, n, cur, prev){
 }
 
 async function renderTrain(){
+  const today = dstr(new Date());
+  $('trTitle').textContent = day===today ? 'Today' : parseD(day).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
+  // The open workout only shows on its own date; every other date shows that date's logged sessions.
   const a = await db.meta.get('activeWorkout');
-  const w = a && await db.workouts.get(a.value);
+  const w0 = a && await db.workouts.get(a.value);
+  const w = w0 && w0.date===day ? w0 : null;
   const box = $('train');
 
   if(!w){
-    activeW = null;
-    $('trTitle').textContent = 'Train';
-    $('trSub').textContent = 'Pick today\'s session';
+    activeW = null; activeDayName = null;
+    $('trSub').textContent = day===today ? 'Pick today\'s session' : 'Log a session for this day';
     $('trFinish').hidden = true;
-    box.innerHTML = Object.keys(program).map(d=>`<div class="dayrow">
+    const logged = await db.workouts.where('date').equals(day).toArray();
+    const counts = await Promise.all(logged.map(x=>db.sets.where('workoutId').equals(x.id).count()));
+    const done = logged.length ? `<div class="meal">
+      <div class="mhead"><span class="t">Logged this day</span></div>
+      ${logged.map((x,i)=>`<div class="frow2" data-openw="${x.id}">
+        <div class="n"><b>${esc(x.dayName)}</b><span>${counts[i]} set${counts[i]===1?'':'s'} · tap to view or edit</span></div>
+      </div>`).join('')}</div>` : '';
+    box.innerHTML = done + Object.keys(program).map(d=>`<div class="dayrow">
       <button class="dayb" data-day="${esc(d)}"><b>${esc(d)}</b><span>${program[d].length} exercises</span></button>
       <button class="dayedit" data-editday="${esc(d)}">Edit</button></div>`).join('') +
       `<button class="ghost" id="libBtn" style="margin-top:16px">Exercise library</button>`;
     return;
   }
 
-  activeW = w.id;
-  $('trTitle').textContent = w.dayName;
-  $('trSub').textContent = parseD(w.date).toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'});
+  activeW = w.id; activeDayName = w.dayName;
+  $('trSub').textContent = w.dayName;
   $('trFinish').hidden = false;
 
   const exById = new Map((await db.exercises.toArray()).map(e=>[e.id,e]));
@@ -763,7 +779,7 @@ async function renderTrain(){
   const ids = [...(program[w.dayName]||[])];
   cur.forEach(s=>{ if(!ids.includes(s.exerciseId)) ids.push(s.exerciseId); });
   const exs = ids.map(id=>exById.get(id)).filter(Boolean);
-  const lasts = await Promise.all(exs.map(e=>lastFor(e.id, w.id)));
+  const lasts = await Promise.all(exs.map(e=>lastFor(e.id, w)));
   lastMap = {};
   exs.forEach((e,i)=>lastMap[e.id] = lasts[i] || []);
 
@@ -835,11 +851,18 @@ async function removeSet(row){
   window.scrollTo(0, y);
 }
 
+// Starts (or re-opens) a session on the date being viewed, so a missed day can be back-filled.
 async function startWorkout(dayName){
-  const date = dstr(new Date());
-  // Re-open today's session for this day if it already exists.
+  const date = day;
   const w = await db.workouts.where('date').equals(date).filter(x=>x.dayName===dayName).first();
   const id = w ? w.id : await db.workouts.add({date, dayName});
+  await releaseActive(id);
+  await db.meta.put({key:'activeWorkout', value:id});
+  window.scrollTo(0,0);
+  renderTrain();
+}
+async function openWorkout(id){
+  await releaseActive(id);
   await db.meta.put({key:'activeWorkout', value:id});
   window.scrollTo(0,0);
   renderTrain();
@@ -876,11 +899,66 @@ $('train').addEventListener('click', e=>{
   if(rm) return removeSet(rm.closest('.srow'));
   const ed = e.target.closest('[data-editday]');
   if(ed) return openDayEd(ed.dataset.editday);
-  if(e.target.id==='trEdit'){ const w = $('trTitle').textContent; return openDayEd(w); }
+  if(e.target.id==='trEdit' && activeDayName) return openDayEd(activeDayName);
+  const ow = e.target.closest('[data-openw]');
+  if(ow) return openWorkout(Number(ow.dataset.openw));
   if(e.target.id==='libBtn') return openLib(null);
   if(e.target.id==='trDone') finishWorkout();
 });
 $('trFinish').onclick = finishWorkout;
+
+/* ───────── Shared date + midnight rollover ─────────
+   Food and Train both show `day`. At midnight (or when the app resumes on a new date), if you were
+   looking at today, both move to the new today and any open workout is closed (it stays logged). */
+let todayStr = dstr(new Date());
+
+function renderCurrent(){
+  if(!$('trainView').hidden) renderTrain();
+  else if(!$('bodyView').hidden) renderBody(false);
+  else render();
+}
+
+// Close the open workout (if it isn't `keepId`), deleting it when nothing was logged.
+async function releaseActive(keepId){
+  const a = await db.meta.get('activeWorkout');
+  if(!a || a.value===keepId) return;
+  await wq;
+  if(!(await db.sets.where('workoutId').equals(a.value).count())) await db.workouts.delete(a.value);
+  await db.meta.delete('activeWorkout');
+}
+
+// An open workout from an earlier date doesn't carry into a new day.
+async function closeStaleWorkout(){
+  const a = await db.meta.get('activeWorkout');
+  if(!a) return;
+  const w = await db.workouts.get(a.value);
+  if(w && w.date===dstr(new Date())) return;
+  await releaseActive(null);
+}
+
+async function checkDayChange(){
+  const now = dstr(new Date());
+  if(now===todayStr) return;
+  const was = todayStr;
+  todayStr = now;                    // set first so overlapping calls bail out
+  if(day===was) day = now;           // only follow along if you were on "today"
+  await closeStaleWorkout();
+  window.scrollTo(0,0);
+  renderCurrent();
+}
+
+function scheduleMidnight(){
+  const n = new Date(), next = new Date(n.getFullYear(), n.getMonth(), n.getDate()+1, 0, 0, 1);
+  setTimeout(()=>{ checkDayChange(); scheduleMidnight(); }, next - n);
+}
+
+$('trPrev').onclick = ()=>shift(-1);
+$('trNext').onclick = ()=>shift(1);
+// Timers pause while the app is in the background, so also check on resume and once a minute.
+document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') checkDayChange(); });
+window.addEventListener('focus', checkDayChange);
+setInterval(checkDayChange, 60000);
+scheduleMidnight();
 
 /* ───────── Exercise library + day editor ───────── */
 let libDay = null;       // null = browsing the library; otherwise the day exercises get added to
