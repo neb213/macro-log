@@ -114,6 +114,10 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
   padding:2px 6px;border-radius:5px;margin-right:7px;vertical-align:2px}
 .src.usda{background:var(--cal)}
 .src.off{background:var(--c)}
+/* barcode scanner */
+#scanVid{width:100%;aspect-ratio:4/3;object-fit:cover;background:#000;border-radius:12px;display:block}
+#scanMsg{margin:10px 0 4px;text-align:center}
+#scanMiss b{display:block;font-size:17px;margin-bottom:4px}
 /* update banner */
 #updBar{position:fixed;left:12px;right:12px;top:max(10px,env(safe-area-inset-top));z-index:20;
   background:var(--cal);color:#fff;border-radius:12px;padding:14px 16px;font-weight:600;
@@ -214,6 +218,25 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
     <input id="q" placeholder="Search your foods…" autocomplete="off">
     <div class="flist" id="flist"></div>
     <button class="ghost" id="newBtn" style="margin-top:14px">+ New food</button>
+    <button class="ghost" id="scanBtn">Scan barcode</button>
+  </div>
+</dialog>
+
+<dialog id="scanD">
+  <div class="dhead"><b>Scan barcode</b><button id="scanX" class="icon">✕</button></div>
+  <div class="dbody">
+    <div id="scanLive">
+      <video id="scanVid" playsinline muted autoplay></video>
+      <div class="sub" id="scanMsg">Point the camera at a barcode</div>
+    </div>
+    <div id="scanMiss" hidden>
+      <b id="scanMissT"></b>
+      <div class="sub" id="scanMissD" style="margin-bottom:6px"></div>
+      <button class="primary" id="scanByName" style="margin-top:8px">Search by name</button>
+      <button class="ghost" id="scanManual">Add manually (New food)</button>
+      <button class="ghost" id="scanAgain">Scan again</button>
+    </div>
+    <button class="ghost" id="scanCancel">Cancel</button>
   </div>
 </dialog>
 
@@ -293,6 +316,7 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
 </dialog>
 
 <script src="https://cdn.jsdelivr.net/npm/dexie@4.0.8/dist/dexie.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/browser@0.2.1/umd/zxing-browser.min.js" defer></script>
 <script>
 const db = new Dexie('macrolog');
 db.version(1).stores({
@@ -407,7 +431,7 @@ async function render(){
 }
 
 async function openPick(meal){
-  pickMeal = meal; $('q').value = ''; await listFoods(''); $('pick').showModal();
+  pickMeal = meal; pendingBarcode = null; $('q').value = ''; await listFoods(''); $('pick').showModal();
 }
 async function listFoods(term){
   let fs = await db.foods.toArray();
@@ -467,8 +491,10 @@ $('nSave').onclick = async()=>{
   const id = await db.foods.add({
     name, serving:$('nServ').value.trim()||'1 serving',
     kcal:+$('nK').value||0, protein:+$('nP').value||0,
-    carbs:+$('nC').value||0, fat:+$('nF').value||0, lastUsed:Date.now()
+    carbs:+$('nC').value||0, fat:+$('nF').value||0, lastUsed:Date.now(),
+    ...(pendingBarcode ? {barcode:pendingBarcode} : {})   // set when reached from an unrecognised scan
   });
+  pendingBarcode = null;
   pickFood = await db.foods.get(id);
   $('newD').close(); openQty();
 };
@@ -872,11 +898,14 @@ async function usdaLabel(it){
           text:f.householdServingFullText||''};
 }
 async function offLabel(it){
-  if(!it.ref.offCode) return null;
-  const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(it.ref.offCode)}?` +
-    new URLSearchParams({fields:'serving_quantity,serving_quantity_unit,serving_size,nutriments'}));
-  if(!res.ok) return null;
-  const p = (await res.json()).product;
+  let p = it.product;   // already fetched when the food came from a barcode scan
+  if(!p){
+    if(!it.ref.offCode) return null;
+    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(it.ref.offCode)}?` +
+      new URLSearchParams({fields:'serving_quantity,serving_quantity_unit,serving_size,nutriments'}));
+    if(!res.ok) return null;
+    p = (await res.json()).product;
+  }
   if(!p) return null;
   const m = p.nutriments || {};
   const g = Number(p.serving_quantity), su = String(p.serving_quantity_unit||it.unit).toLowerCase();
@@ -959,11 +988,108 @@ $('uSave').onclick = async()=>{
   else id = await db.foods.add({
     name, serving, kcal:s.kcal, protein:s.protein, carbs:s.carbs, fat:s.fat, lastUsed:Date.now(),
     ...ref, source:usdaFood.src, grams:s.g, unit:usdaFood.unit,
-    per100:{kcal:usdaFood.n.kcal, protein:usdaFood.n.protein, carbs:usdaFood.n.carbs, fat:usdaFood.n.fat}
+    per100:{kcal:usdaFood.n.kcal, protein:usdaFood.n.protein, carbs:usdaFood.n.carbs, fat:usdaFood.n.fat},
+    ...(pendingBarcode ? {barcode:pendingBarcode} : {})   // scanned code, even if found via name search
   });
+  if(pendingBarcode && dup && !dup.barcode) await db.foods.update(dup.id, {barcode:pendingBarcode});
+  pendingBarcode = null;
   pickFood = await db.foods.get(id);
   $('usdaD').close(); openQty();
 };
+
+/* ───────── Barcode scanning ───────── */
+let pendingBarcode = null;  // scanned code to store on whichever food gets saved from this scan
+let scanCtl = null;         // ZXing scanner controls; owns the camera stream
+let scanSession = 0;        // bumped on every start/stop so late callbacks know they're stale
+const normCode = c => String(c||'').replace(/^0+/,'');  // UPC-A (12 digits) vs EAN-13 differ by a leading 0
+
+// Release the camera. Runs whenever the scanner dialog closes, however it closes.
+function stopScan(){
+  scanSession++;
+  if(scanCtl){ try{ scanCtl.stop(); }catch(e){} scanCtl = null; }
+  const v = $('scanVid'), s = v.srcObject;   // belt and braces: stop any track still attached
+  if(s && s.getTracks) s.getTracks().forEach(t=>t.stop());
+  v.srcObject = null;
+}
+
+// Swap the live preview for a message plus "search by name / add manually / scan again".
+function scanMiss(title, detail){
+  stopScan();
+  $('scanLive').hidden = true;
+  $('scanMissT').textContent = title;
+  $('scanMissD').textContent = detail || '';
+  $('scanMiss').hidden = false;
+}
+
+async function startScan(){
+  stopScan();
+  const session = scanSession;
+  $('scanMiss').hidden = true;
+  $('scanLive').hidden = false;
+  $('scanMsg').textContent = 'Point the camera at a barcode';
+  if(!window.ZXingBrowser) return scanMiss('Scanner unavailable', 'The barcode library didn’t load — check your connection.');
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return scanMiss('No camera available', 'This browser can’t use the camera here.');
+  try{
+    const reader = new ZXingBrowser.BrowserMultiFormatReader();
+    let got = false;
+    const ctl = await reader.decodeFromConstraints({audio:false, video:{facingMode:'environment'}}, $('scanVid'), result=>{
+      if(!result || got || session!==scanSession) return;
+      got = true;
+      onScan(result.getText());
+    });
+    // Dialog closed, or a code was already read, while the camera was starting: release it now.
+    if(session!==scanSession || !$('scanD').open){ ctl.stop(); return; }
+    scanCtl = ctl;
+  }catch(e){
+    if(session!==scanSession) return;
+    const denied = e && (e.name==='NotAllowedError' || e.name==='SecurityError');
+    scanMiss(denied ? 'Camera permission denied' : 'Couldn’t start the camera',
+      denied ? 'Allow camera access for this app in your phone’s settings, or add the food another way.' : 'Add the food another way.');
+  }
+}
+
+async function onScan(raw){
+  stopScan();   // got a code: release the camera immediately
+  const session = scanSession, code = String(raw).trim();
+  if(!/^\d{6,14}$/.test(code)) return scanMiss('Not a product barcode', `Read “${code.slice(0,40)}”.`);
+  $('scanMsg').textContent = `Looking up ${code}…`;
+
+  // 1. Already saved on this device? Skip the network entirely.
+  const mine = (await db.foods.toArray())
+    .filter(f=>(f.barcode && normCode(f.barcode)===normCode(code)) || (f.offCode && normCode(f.offCode)===normCode(code)))
+    .sort((a,b)=>(b.lastUsed||0)-(a.lastUsed||0));
+  if(session!==scanSession || !$('scanD').open) return;
+  if(mine.length){ pickFood = mine[0]; $('scanD').close(); openQty(); return; }
+
+  // 2. Direct product lookup.
+  pendingBarcode = code;
+  let p = null, err = null;
+  try{
+    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?` +
+      new URLSearchParams({fields:'code,product_name,brands,nutriments,quantity,serving_size,serving_quantity,serving_quantity_unit'}));
+    if(res.status===404) p = null;
+    else if(!res.ok) err = `Open Food Facts error (${res.status}).`;
+    else { const j = await res.json(); if(j.status===1 && j.product) p = j.product; }
+  }catch(e){ err = 'Couldn’t reach Open Food Facts — are you offline?'; }
+  if(session!==scanSession || !$('scanD').open) return;
+  if(err) return scanMiss('Lookup failed', `${err} Barcode ${code}.`);
+  if(!p) return scanMiss('Not in Open Food Facts', `Barcode ${code} isn’t in their database.`);
+  const it = fromOff({...p, code:p.code||code});
+  if(!it) return scanMiss(`${p.product_name||'This product'} has no calorie data`, `Barcode ${code} is in Open Food Facts, but without calories.`);
+  it.product = p;   // offLabel() reuses this instead of fetching again
+  $('scanD').close();
+  openUsda(it);
+}
+
+$('scanD').addEventListener('close', stopScan);   // covers Cancel, ✕, Esc and every programmatic close
+document.addEventListener('visibilitychange', ()=>{ if(document.hidden && $('scanD').open) $('scanD').close(); });
+$('scanBtn').onclick = ()=>{ pendingBarcode = null; $('pick').close(); $('scanD').showModal(); startScan(); };
+$('scanX').onclick = $('scanCancel').onclick = ()=>{ pendingBarcode = null; $('scanD').close(); $('pick').showModal(); };
+$('scanAgain').onclick = ()=>{ pendingBarcode = null; startScan(); };
+$('scanByName').onclick = ()=>{   // keeps pendingBarcode so the food picked from search gets it
+  $('scanD').close(); $('q').value = ''; listFoods(''); $('pick').showModal(); $('q').focus();
+};
+$('scanManual').onclick = ()=>{ $('scanD').close(); $('newBtn').onclick(); };
 
 // Settings: API key lives only in this device's localStorage.
 $('cog').addEventListener('click', ()=>{ $('tKey').value = localStorage.getItem('usdaKey')||''; });

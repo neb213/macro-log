@@ -1,4 +1,4 @@
-const VERSION = 'v21';
+const VERSION = 'v23';
 const CACHE = 'macrolog-' + VERSION;
 
 const LOCAL = [
@@ -10,7 +10,8 @@ const LOCAL = [
   './icon-512.png'
 ];
 const EXTERNAL = [
-  'https://cdn.jsdelivr.net/npm/dexie@4.0.8/dist/dexie.min.js'
+  'https://cdn.jsdelivr.net/npm/dexie@4.0.8/dist/dexie.min.js',
+  'https://cdn.jsdelivr.net/npm/@zxing/browser@0.2.1/umd/zxing-browser.min.js'
 ];
 
 self.addEventListener('install', e => {
