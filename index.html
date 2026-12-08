@@ -109,6 +109,11 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
 .mlist{max-height:50vh;overflow-y:auto}
 .mlist .item{min-height:52px}
 .mlist .del{padding:8px 10px}
+/* lookup source tags */
+.src{font-style:normal;font-size:10px;font-weight:700;letter-spacing:.3px;color:#fff;
+  padding:2px 6px;border-radius:5px;margin-right:7px;vertical-align:2px}
+.src.usda{background:var(--cal)}
+.src.off{background:var(--c)}
 /* update banner */
 #updBar{position:fixed;left:12px;right:12px;top:max(10px,env(safe-area-inset-top));z-index:20;
   background:var(--cal);color:#fff;border-radius:12px;padding:14px 16px;font-weight:600;
@@ -261,7 +266,7 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
 </dialog>
 
 <dialog id="usdaD">
-  <div class="dhead"><b>Add from USDA</b><button id="uX" class="icon">✕</button></div>
+  <div class="dhead"><b id="uTitle">Add from USDA</b><button id="uX" class="icon">✕</button></div>
   <div class="dbody">
     <span class="lbl2">Name</span><input id="uName" autocomplete="off">
     <div class="sub" id="uPer100" style="margin-bottom:12px"></div>
@@ -404,8 +409,8 @@ async function listFoods(term){
   $('flist').innerHTML = (fs.map(f=>`<div class="frow2" data-f="${f.id}">
     <div class="n"><b>${f.name}</b><span>${f.serving} · ${f.kcal} cal · ${f.protein}p ${f.carbs}c ${f.fat}f</span></div>
   </div>`).join('') || `<div class="empty">No matches</div>`) +
-    (term ? `<div style="padding:0 16px"><button class="ghost" id="usdaBtn">Search USDA for “${esc(term)}”</button></div>` : '');
-  if($('usdaBtn')) $('usdaBtn').onclick = ()=>usdaSearch(term);
+    (term ? `<div style="padding:0 16px"><button class="ghost" id="usdaBtn">Search online for “${esc(term)}”</button></div>` : '');
+  if($('usdaBtn')) $('usdaBtn').onclick = ()=>lookupSearch(term);
   document.querySelectorAll('[data-f]').forEach(el=>el.onclick=async()=>{
     pickFood = await db.foods.get(Number(el.dataset.f));
     $('pick').close(); openQty();
@@ -708,8 +713,12 @@ $('trFinish').onclick = finishWorkout;
    Foods are stored per serving, so everything is scaled by servingSize / 100 here. */
 const USDA_URL = 'https://api.nal.usda.gov/fdc/v1/foods/search';
 const esc = s => String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let usdaResults = [];
-let usdaFood = null;   // {f, n, unit} for the open USDA dialog
+const OFF_URL = 'https://world.openfoodfacts.org/cgi/search.pl';
+const SRC_NAME = {USDA:'USDA', OFF:'Open Food Facts'};
+// Both sources are normalised to one shape, so the dialog, scaling and save code are shared:
+// {src, name, brand, unit:'g'|'ml', n:{kcal,protein,carbs,fat,warn[],none}, serving, servingText, ref}
+let lookupResults = [];
+let usdaFood = null;   // normalised item for the open serving dialog
 
 // Pull per-100 values out of a search result. Returns {kcal, protein, carbs, fat, warn[]}.
 function usdaNutrients(f){
@@ -739,46 +748,86 @@ function usdaNutrients(f){
 // Basis of the per-100 values: ml for branded foods whose serving unit is volume, else g.
 const usdaUnit = f => /^(ml|mlt)$/i.test(f.servingSizeUnit||'') ? 'ml' : 'g';
 
-async function usdaSearch(term){
-  const key = (localStorage.getItem('usdaKey')||'').trim();
-  if(!key){
-    $('flist').innerHTML = `<div class="empty">Add your USDA API key in Settings (⚙) first.</div>`;
-    return;
-  }
-  $('flist').innerHTML = `<div class="empty">Searching USDA…</div>`;
-  let msg = null;
-  try{
-    const res = await fetch(USDA_URL + '?' + new URLSearchParams({api_key:key, query:term, pageSize:'25'}));
-    if(res.status===401 || res.status===403) msg = 'USDA rejected the API key — check it in Settings.';
-    else if(res.status===429) msg = 'USDA rate limit hit — try again in a bit.';
-    else if(!res.ok) msg = `USDA error (${res.status}).`;
-    else usdaResults = (await res.json()).foods || [];
-  }catch(e){ msg = 'Couldn’t reach USDA — are you offline?'; }
-  if($('q').value.trim().toLowerCase() !== term) return;  // user kept typing; stale result
-  if(msg){ $('flist').innerHTML = `<div class="empty">${esc(msg)}</div>`; return; }
-  if(!usdaResults.length){ $('flist').innerHTML = `<div class="empty">No USDA results</div>`; return; }
-  $('flist').innerHTML = usdaResults.map((f,i)=>{
-    const n = usdaNutrients(f), brand = f.brandName || f.brandOwner;
-    return `<div class="frow2" data-u="${i}">
-      <div class="n"><b>${esc(f.description||'Unnamed')}</b>
-      <span>${brand?esc(brand)+' · ':''}per 100 ${usdaUnit(f)} · ${r(n.kcal)} cal · ${r1(n.protein)}p ${r1(n.carbs)}c ${r1(n.fat)}f</span></div>
-    </div>`;
-  }).join('');
-  document.querySelectorAll('[data-u]').forEach(el=>el.onclick=()=>openUsda(usdaResults[Number(el.dataset.u)]));
+function fromUsda(f){
+  const unit = usdaUnit(f);
+  // Prefill serving only when the label serving is in the same unit the nutrients are based on.
+  const su = String(f.servingSizeUnit||'').toLowerCase();
+  const same = unit==='g' ? ['g','grm'].includes(su) : ['ml','mlt'].includes(su);
+  return {src:'USDA', name:f.description||'Unnamed', brand:f.brandName||f.brandOwner||'', unit,
+    n:usdaNutrients(f), serving: same && f.servingSize>0 ? r1(f.servingSize) : null,
+    servingText:f.householdServingFullText||'', ref:{fdcId:f.fdcId}};
 }
 
-function openUsda(f){
-  const unit = usdaUnit(f), n = usdaNutrients(f);
-  usdaFood = {f, n, unit};
-  $('uName').value = f.description || '';
+// Open Food Facts: nutriments *_100g are per 100 g (per 100 ml for liquids). Returns null without kcal data.
+function fromOff(p){
+  const m = p.nutriments || {};
+  const num = k => { const v = m[k]; if(v==null || v==='') return null; const x = Number(v); return Number.isFinite(x) && x>=0 ? x : null; };
+  const kcal = num('energy-kcal_100g');
+  if(kcal==null) return null;
+  const n = {kcal, warn:[], none:false};
+  [['protein','proteins_100g','Protein'],['carbs','carbohydrates_100g','Carbs'],['fat','fat_100g','Fat']].forEach(([k,key,lbl])=>{
+    const v = num(key);
+    if(v==null){ n.warn.push(`${lbl} not reported by Open Food Facts — counted as 0.`); n[k]=0; } else n[k]=v;
+  });
+  const unit = /\d\s*(ml|cl|l)\b/i.test(p.quantity||'') ? 'ml' : 'g';
+  const sq = Number(p.serving_quantity), squ = String(p.serving_quantity_unit||unit).toLowerCase();
+  return {src:'OFF', name:p.product_name||'Unnamed product', brand:String(p.brands||'').split(',')[0].trim(), unit, n,
+    serving: Number.isFinite(sq) && sq>0 && squ===unit ? r1(sq) : null,
+    servingText:p.serving_size||'', ref:{offCode:String(p.code||'')}};
+}
+
+// Each returns {items, msg}; a failure in one source never hides the other's results.
+async function searchUsda(term){
+  const key = (localStorage.getItem('usdaKey')||'').trim();
+  if(!key) return {items:[], msg:'USDA skipped — add your API key in Settings (⚙).'};
+  try{
+    const res = await fetch(USDA_URL + '?' + new URLSearchParams({api_key:key, query:term, pageSize:'25'}));
+    if(res.status===401 || res.status===403) return {items:[], msg:'USDA rejected the API key — check it in Settings.'};
+    if(res.status===429) return {items:[], msg:'USDA rate limit hit — try again in a bit.'};
+    if(!res.ok) return {items:[], msg:`USDA error (${res.status}).`};
+    return {items:((await res.json()).foods||[]).map(fromUsda)};
+  }catch(e){ return {items:[], msg:'Couldn’t reach USDA.'}; }
+}
+async function searchOff(term){
+  try{
+    const res = await fetch(OFF_URL + '?' + new URLSearchParams({
+      search_terms:term, json:'1', page_size:'25',
+      fields:'code,product_name,brands,nutriments,quantity,serving_size,serving_quantity,serving_quantity_unit'
+    }));
+    if(res.status===429) return {items:[], msg:'Open Food Facts rate limit hit — try again in a minute.'};
+    if(!res.ok) return {items:[], msg:`Open Food Facts error (${res.status}).`};
+    return {items:((await res.json()).products||[]).map(fromOff).filter(Boolean)};
+  }catch(e){ return {items:[], msg:'Couldn’t reach Open Food Facts.'}; }
+}
+
+async function lookupSearch(term){
+  $('flist').innerHTML = `<div class="empty">Searching USDA and Open Food Facts…</div>`;
+  const [u, o] = await Promise.all([searchUsda(term), searchOff(term)]);
+  if($('q').value.trim().toLowerCase() !== term) return;  // user kept typing; stale result
+  // Interleave so both sources show near the top.
+  lookupResults = [];
+  for(let i=0; i<Math.max(u.items.length, o.items.length); i++){
+    if(u.items[i]) lookupResults.push(u.items[i]);
+    if(o.items[i]) lookupResults.push(o.items[i]);
+  }
+  const notes = [u.msg, o.msg].filter(Boolean).map(m=>`<div class="empty">${esc(m)}</div>`).join('');
+  $('flist').innerHTML = (lookupResults.map((it,i)=>`<div class="frow2" data-u="${i}">
+      <div class="n"><b><i class="src ${it.src.toLowerCase()}">${it.src}</i>${esc(it.name)}</b>
+      <span>${it.brand?esc(it.brand)+' · ':''}per 100 ${it.unit} · ${r(it.n.kcal)} cal · ${r1(it.n.protein)}p ${r1(it.n.carbs)}c ${r1(it.n.fat)}f</span></div>
+    </div>`).join('') || `<div class="empty">No online results</div>`) + notes;
+  document.querySelectorAll('[data-u]').forEach(el=>el.onclick=()=>openUsda(lookupResults[Number(el.dataset.u)]));
+}
+
+function openUsda(it){
+  const unit = it.unit, n = it.n;
+  usdaFood = it;
+  $('uTitle').textContent = `Add from ${SRC_NAME[it.src]}`;
+  $('uName').value = it.name;
   $('uPer100').textContent = `Per 100 ${unit}: ${r(n.kcal)} cal · ${r1(n.protein)}p ${r1(n.carbs)}c ${r1(n.fat)}f`;
   $('uGLbl').textContent = `Serving size (${unit})`;
   $('uG').placeholder = unit==='g' ? 'grams' : 'ml';
-  // Prefill only when the label serving is in the same unit the nutrients are based on.
-  const su = String(f.servingSizeUnit||'').toLowerCase();
-  const same = unit==='g' ? ['g','grm'].includes(su) : ['ml','mlt'].includes(su);
-  $('uG').value = same && f.servingSize>0 ? r1(f.servingSize) : '';
-  $('uDesc').value = f.householdServingFullText || '';
+  $('uG').value = it.serving ?? '';
+  $('uDesc').value = it.servingText;
   $('pick').close();
   usdaPrev();
   $('usdaD').showModal();
@@ -795,7 +844,7 @@ function usdaPrev(){
   const s = usdaScaled(), n = usdaFood.n;
   $('uPrevLbl').textContent = s ? `Per serving (${s.g} ${usdaFood.unit})` : 'Per serving';
   $('uPrev').textContent = s ? `${s.kcal} cal · ${s.protein}p ${s.carbs}c ${s.fat}f` : `Enter serving size in ${usdaFood.unit}`;
-  $('uWarn').textContent = n.none ? 'USDA has no usable nutrient data for this food.' : n.warn.join(' ');
+  $('uWarn').textContent = n.none ? `${SRC_NAME[usdaFood.src]} has no usable nutrient data for this food.` : n.warn.join(' ');
   $('uSave').disabled = !s || n.none || !$('uName').value.trim();
   $('uSave').style.opacity = $('uSave').disabled ? .5 : 1;
 }
@@ -810,14 +859,15 @@ $('uSave').onclick = async()=>{
   if(!name) return;
   const desc = $('uDesc').value.replace(/[<>]/g,'').trim();
   const serving = desc ? `${desc} (${s.g} ${usdaFood.unit})` : `${s.g} ${usdaFood.unit}`;
-  const fdcId = usdaFood.f.fdcId;
+  const ref = usdaFood.ref;  // {fdcId} or {offCode}
+  const sameSrc = x => ref.fdcId!=null ? x.fdcId===ref.fdcId : (!!ref.offCode && x.offCode===ref.offCode);
   // Reuse an identical saved food rather than duplicating it.
-  const dup = (await db.foods.toArray()).find(x=>x.fdcId===fdcId && x.grams===s.g && x.name===name && x.serving===serving);
+  const dup = (await db.foods.toArray()).find(x=>sameSrc(x) && x.grams===s.g && x.name===name && x.serving===serving);
   let id;
   if(dup){ id = dup.id; await db.foods.update(id,{lastUsed:Date.now()}); }
   else id = await db.foods.add({
     name, serving, kcal:s.kcal, protein:s.protein, carbs:s.carbs, fat:s.fat, lastUsed:Date.now(),
-    fdcId, grams:s.g, unit:usdaFood.unit,
+    ...ref, source:usdaFood.src, grams:s.g, unit:usdaFood.unit,
     per100:{kcal:usdaFood.n.kcal, protein:usdaFood.n.protein, carbs:usdaFood.n.carbs, fat:usdaFood.n.fat}
   });
   pickFood = await db.foods.get(id);

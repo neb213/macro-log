@@ -1,4 +1,4 @@
-const VERSION = 'v14';
+const VERSION = 'v15';
 const CACHE = 'macrolog-' + VERSION;
 
 const LOCAL = [
@@ -36,8 +36,9 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
-  // Live API: never cache (URLs carry the API key, and results should be fresh).
-  if (new URL(e.request.url).hostname === 'api.nal.usda.gov') return;
+  // Live APIs: never cache (USDA URLs carry the API key, and results should be fresh).
+  const host = new URL(e.request.url).hostname;
+  if (host === 'api.nal.usda.gov' || host === 'world.openfoodfacts.org') return;
   e.respondWith((async () => {
     const hit = await caches.match(e.request);
     if (hit) return hit;
