@@ -275,6 +275,14 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
         <input id="uG" type="number" inputmode="decimal" step="any" min="0" placeholder="grams"></div>
       <div><span class="lbl2">Label (optional)</span><input id="uDesc" placeholder="e.g. 1 cup"></div>
     </div>
+    <div id="uSolve" hidden>
+      <span class="lbl2">Solve serving size from label</span>
+      <div class="frow">
+        <select id="uSolveBy"><option value="kcal">Calories</option><option value="protein">Protein (g)</option></select>
+        <input id="uSolveV" type="number" inputmode="decimal" step="any" min="0" placeholder="Value on label">
+      </div>
+    </div>
+    <div class="sub" id="uLabelNote" style="margin-bottom:10px"></div>
     <div class="card" style="background:var(--card2)">
       <span class="lbl2" id="uPrevLbl">Per serving</span>
       <div id="uPrev" style="font-weight:600"></div>
@@ -756,13 +764,16 @@ function fromUsda(f){
   const same = unit==='g' ? ['g','grm'].includes(su) : ['ml','mlt'].includes(su);
   return {src:'USDA', name:f.description||'Unnamed', brand:f.brandName||f.brandOwner||'', unit,
     n:usdaNutrients(f), serving: same && f.servingSize>0 ? r1(f.servingSize) : null,
-    servingText:f.householdServingFullText||'', ref:{fdcId:f.fdcId}};
+    servingText:f.householdServingFullText||'', ref:{fdcId:f.fdcId}, branded:f.dataType==='Branded'};
 }
 
-// Open Food Facts: nutriments *_100g are per 100 g (per 100 ml for liquids). Returns null without kcal data.
+// A non-negative number from an OFF nutriments object (values may be strings), else null.
+const offNum = (m,k) => { const v = m[k]; if(v==null || v==='') return null; const x = Number(v); return Number.isFinite(x) && x>=0 ? x : null; };
+
+// Open Food Facts: nutriments *_100g are per 100 g, or per 100 ml when the serving unit is ml. Returns null without kcal data.
 function fromOff(p){
   const m = p.nutriments || {};
-  const num = k => { const v = m[k]; if(v==null || v==='') return null; const x = Number(v); return Number.isFinite(x) && x>=0 ? x : null; };
+  const num = k => offNum(m,k);
   const kcal = num('energy-kcal_100g');
   if(kcal==null) return null;
   const n = {kcal, warn:[], none:false};
@@ -770,8 +781,10 @@ function fromOff(p){
     const v = num(key);
     if(v==null){ n.warn.push(`${lbl} not reported by Open Food Facts — counted as 0.`); n[k]=0; } else n[k]=v;
   });
-  const unit = /\d\s*(ml|cl|l)\b/i.test(p.quantity||'') ? 'ml' : 'g';
-  const sq = Number(p.serving_quantity), squ = String(p.serving_quantity_unit||unit).toLowerCase();
+  // serving_quantity_unit says what the _100g values are per (verified: kcal_serving / ml × 100 = kcal_100g).
+  const su0 = String(p.serving_quantity_unit||'').toLowerCase();
+  const unit = ['g','ml'].includes(su0) ? su0 : (/\d\s*(ml|cl|l)\b/i.test(p.quantity||'') ? 'ml' : 'g');
+  const sq = Number(p.serving_quantity), squ = su0 || unit;
   // brands may be an array of tags ("xx:premier protein") or a comma-separated string
   const brand = (Array.isArray(p.brands) ? p.brands : String(p.brands||'').split(','))
     .map(b=>String(b).replace(/^[a-z]{2}:/,'').trim()).find(Boolean) || '';
@@ -825,6 +838,7 @@ async function lookupSearch(term){
 function openUsda(it){
   const unit = it.unit, n = it.n;
   usdaFood = it;
+  it.label = null;   // per-serving label data, filled in by loadLabel()
   $('uTitle').textContent = `Add from ${SRC_NAME[it.src]}`;
   $('uName').value = it.name;
   $('uPer100').textContent = `Per 100 ${unit}: ${r(n.kcal)} cal · ${r1(n.protein)}p ${r1(n.carbs)}c ${r1(n.fat)}f`;
@@ -832,33 +846,106 @@ function openUsda(it){
   $('uG').placeholder = unit==='g' ? 'grams' : 'ml';
   $('uG').value = it.serving ?? '';
   $('uDesc').value = it.servingText;
+  $('uG').dataset.touched = $('uDesc').dataset.touched = '';
+  $('uSolve').hidden = true;
+  $('uSolveV').value = '';
+  $('uLabelNote').textContent = 'Checking for label data…';
   $('pick').close();
   usdaPrev();
   $('usdaD').showModal();
+  loadLabel(it);
 }
 
-// Scaled per-serving values, or null if the serving size isn't a usable number.
+/* Per-serving label data lives only on the single-product endpoints (not in search results),
+   so it is fetched when a result is opened. Each returns {g, kcal, protein, carbs, fat, text} or null. */
+async function usdaLabel(it){
+  const key = (localStorage.getItem('usdaKey')||'').trim();
+  if(!it.branded || !key) return null;   // labelNutrients only exists on Branded foods
+  const res = await fetch(`https://api.nal.usda.gov/fdc/v1/food/${encodeURIComponent(it.ref.fdcId)}?` + new URLSearchParams({api_key:key}));
+  if(!res.ok) return null;
+  const f = await res.json(), ln = f.labelNutrients;
+  const v = k => { const x = ln && ln[k] ? Number(ln[k].value) : NaN; return Number.isFinite(x) && x>=0 ? x : null; };
+  const g = Number(f.servingSize), su = String(f.servingSizeUnit||'').toLowerCase();
+  const unitOk = it.unit==='g' ? ['g','grm'].includes(su) : ['ml','mlt'].includes(su);
+  if(!ln || !(g>0) || !unitOk || v('calories')==null) return null;
+  return {g:r1(g), kcal:v('calories'), protein:v('protein'), carbs:v('carbohydrates'), fat:v('fat'),
+          text:f.householdServingFullText||''};
+}
+async function offLabel(it){
+  if(!it.ref.offCode) return null;
+  const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(it.ref.offCode)}?` +
+    new URLSearchParams({fields:'serving_quantity,serving_quantity_unit,serving_size,nutriments'}));
+  if(!res.ok) return null;
+  const p = (await res.json()).product;
+  if(!p) return null;
+  const m = p.nutriments || {};
+  const g = Number(p.serving_quantity), su = String(p.serving_quantity_unit||it.unit).toLowerCase();
+  const kcal = offNum(m,'energy-kcal_serving');
+  if(!(g>0) || su!==it.unit || kcal==null) return null;
+  return {g:r1(g), kcal, protein:offNum(m,'proteins_serving'), carbs:offNum(m,'carbohydrates_serving'),
+          fat:offNum(m,'fat_serving'), text:p.serving_size||''};
+}
+async function loadLabel(it){
+  let L = null;
+  try{ L = await (it.src==='USDA' ? usdaLabel(it) : offLabel(it)); }catch(e){ L = null; }
+  if(usdaFood!==it || !$('usdaD').open) return;   // dialog closed or another food opened meanwhile
+  $('uLabelNote').textContent = '';
+  if(L){
+    it.label = L;
+    // Don't overwrite anything typed while the request was in flight.
+    if(!$('uG').dataset.touched) $('uG').value = L.g;
+    if(!$('uDesc').dataset.touched && L.text) $('uDesc').value = L.text;
+  } else {
+    $('uSolve').hidden = false;   // no label data: offer to back-calculate the serving from a label value
+  }
+  usdaPrev();
+}
+
+// Fallback: grams = label value ÷ per-100 value × 100.
+function solveServing(){
+  const by = $('uSolveBy').value, v = parseFloat($('uSolveV').value), per = usdaFood.n[by];
+  if(!Number.isFinite(v) || v<=0) return;
+  if(!(per>0)){ $('uWarn').textContent = `Can’t solve from ${by==='kcal'?'calories':'protein'}: it’s 0 per 100 ${usdaFood.unit}.`; return; }
+  $('uG').value = r1(v/per*100);
+  $('uG').dataset.touched = '1';
+  usdaPrev();
+}
+
+/* Per-serving values, or null if the serving size isn't a usable number.
+   At exactly the label's serving size, the label's own numbers are used; any other amount scales per-100. */
 function usdaScaled(){
   const g = parseFloat($('uG').value);
   if(!Number.isFinite(g) || g<=0) return null;
-  const k = g/100, n = usdaFood.n;
-  return {g:r1(g), kcal:Math.round(n.kcal*k), protein:r1(n.protein*k), carbs:r1(n.carbs*k), fat:r1(n.fat*k)};
+  const k = g/100, n = usdaFood.n, L = usdaFood.label;
+  const fromLabel = !!L && r1(g)===L.g;
+  const macro = x => r1(fromLabel && L[x]!=null ? L[x] : n[x]*k);
+  return {g:r1(g), kcal:Math.round(fromLabel ? L.kcal : n.kcal*k),
+          protein:macro('protein'), carbs:macro('carbs'), fat:macro('fat'), fromLabel,
+          missing: fromLabel ? ['protein','carbs','fat'].filter(x=>L[x]==null) : []};
 }
 function usdaPrev(){
-  const s = usdaScaled(), n = usdaFood.n;
-  $('uPrevLbl').textContent = s ? `Per serving (${s.g} ${usdaFood.unit})` : 'Per serving';
-  $('uPrev').textContent = s ? `${s.kcal} cal · ${s.protein}p ${s.carbs}c ${s.fat}f` : `Enter serving size in ${usdaFood.unit}`;
-  $('uWarn').textContent = n.none ? `${SRC_NAME[usdaFood.src]} has no usable nutrient data for this food.` : n.warn.join(' ');
-  $('uSave').disabled = !s || n.none || !$('uName').value.trim();
+  const s = usdaScaled(), n = usdaFood.n, L = usdaFood.label, u = usdaFood.unit;
+  let how = '';
+  if(s) how = s.fromLabel ? ' · from label' : ` · scaled from per 100 ${u}${L ? ` (label serving is ${L.g} ${u})` : ''}`;
+  $('uPrevLbl').textContent = s ? `Per serving (${s.g} ${u})${how}` : 'Per serving';
+  $('uPrev').textContent = s ? `${s.kcal} cal · ${s.protein}p ${s.carbs}c ${s.fat}f` : `Enter serving size in ${u}`;
+  const cap = x => x[0].toUpperCase()+x.slice(1);
+  $('uWarn').textContent = s && s.fromLabel
+    ? s.missing.map(x=>`${cap(x)} not on label — scaled from per 100 ${u}.`).join(' ')
+    : (n.none ? `${SRC_NAME[usdaFood.src]} has no usable nutrient data for this food.` : n.warn.join(' '));
+  $('uSave').disabled = !s || (n.none && !s.fromLabel) || !$('uName').value.trim();
   $('uSave').style.opacity = $('uSave').disabled ? .5 : 1;
 }
 
-$('uG').oninput = usdaPrev;
+$('uG').oninput = ()=>{ $('uG').dataset.touched = '1'; usdaPrev(); };
+$('uDesc').oninput = ()=>{ $('uDesc').dataset.touched = '1'; };
+$('uSolveBy').onchange = solveServing;
+$('uSolveV').oninput = solveServing;
 $('uName').oninput = usdaPrev;
 $('uX').onclick = ()=>$('usdaD').close();
 $('uSave').onclick = async()=>{
   const s = usdaScaled();
-  if(!s || usdaFood.n.none) return;
+  if(!s || (usdaFood.n.none && !s.fromLabel)) return;
   const name = $('uName').value.replace(/[<>]/g,'').trim();
   if(!name) return;
   const desc = $('uDesc').value.replace(/[<>]/g,'').trim();
