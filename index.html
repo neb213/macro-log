@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0f1420">
+<title>Macro Log</title>
+<style>
+:root{
+  --bg:#0f1420; --card:#1a2030; --card2:#222a3d; --line:#2c3447;
+  --tx:#e8ecf5; --dim:#8692ab;
+  --cal:#5b8def; --p:#f0a04b; --c:#3fbfa0; --f:#b66bd6;
+  --ok:#3fbf6f; --warn:#e05c5c;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);
+  font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  padding-bottom:90px}
+header{display:flex;align-items:center;justify-content:space-between;
+  padding:14px 16px;position:sticky;top:0;background:var(--bg);z-index:5;
+  padding-top:max(14px,env(safe-area-inset-top))}
+h1{font-size:20px;margin:0;font-weight:700}
+.sub{color:var(--dim);font-size:13px;margin-top:2px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.icon{background:var(--card);border-radius:10px;padding:8px 12px;font-size:14px}
+.wrap{padding:0 16px}
+.card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:12px}
+.calrow{display:flex;align-items:baseline;justify-content:space-between}
+.big{font-size:34px;font-weight:700;letter-spacing:-.5px}
+.of{color:var(--dim);font-size:15px;font-weight:400}
+.left{text-align:right}
+.left b{font-size:20px;font-weight:700}
+.left span{color:var(--dim);font-size:13px}
+.bar{height:7px;border-radius:4px;background:var(--card2);margin-top:12px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:4px;transition:width .25s}
+.macros{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.m .lbl{color:var(--dim);font-size:13px}
+.m .val{font-size:21px;font-weight:700;margin-top:2px}
+.m .val small{font-size:13px;color:var(--dim);font-weight:400}
+.meal{background:var(--card);border-radius:16px;margin-bottom:12px;overflow:hidden}
+.mhead{display:flex;align-items:center;justify-content:space-between;padding:14px 16px}
+.mhead .t{font-weight:600}
+.mhead .k{color:var(--dim);font-size:13px;margin-left:8px;font-weight:400}
+.add{background:var(--card2);border-radius:9px;padding:6px 14px;font-size:14px;color:var(--cal);font-weight:600}
+.item{display:flex;justify-content:space-between;align-items:center;
+  padding:11px 16px;border-top:1px solid var(--line);gap:10px}
+.item .n{flex:1;min-width:0}
+.item .n b{font-weight:500;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .n span{color:var(--dim);font-size:12px}
+.item .kc{color:var(--dim);font-size:14px;white-space:nowrap}
+.del{color:var(--warn);font-size:19px;padding:0 4px;line-height:1}
+dialog{border:0;background:var(--card);color:var(--tx);border-radius:18px;
+  padding:0;width:min(520px,94vw);max-height:84vh}
+dialog::backdrop{background:rgba(0,0,0,.65)}
+.dhead{display:flex;justify-content:space-between;align-items:center;
+  padding:16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--card)}
+.dhead b{font-size:17px}
+.dbody{padding:16px;overflow-y:auto;max-height:64vh}
+input,select{width:100%;background:var(--card2);border:1px solid var(--line);
+  color:var(--tx);border-radius:10px;padding:11px 13px;font:inherit;margin-bottom:10px}
+input:focus,select:focus{outline:0;border-color:var(--cal)}
+.frow{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.flist{max-height:48vh;overflow-y:auto;margin:0 -16px}
+.frow2{display:flex;justify-content:space-between;align-items:center;
+  padding:12px 16px;border-top:1px solid var(--line)}
+.frow2:active{background:var(--card2)}
+.frow2 .n b{font-weight:500}
+.frow2 .n span{display:block;color:var(--dim);font-size:12px;margin-top:2px}
+.primary{background:var(--cal);color:#fff;border-radius:11px;padding:13px;
+  width:100%;font-weight:600;font-size:16px}
+.ghost{background:var(--card2);border-radius:11px;padding:13px;width:100%;
+  font-weight:600;margin-top:8px}
+.lbl2{color:var(--dim);font-size:13px;margin-bottom:5px;display:block}
+.qty{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.qty button{background:var(--card2);width:44px;height:44px;border-radius:11px;font-size:22px}
+.qty input{text-align:center;margin:0}
+.empty{color:var(--dim);font-size:14px;padding:14px 16px;border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1 id="dlabel">Today</h1>
+    <div class="sub" id="dsub"></div>
+  </div>
+  <div style="display:flex;gap:8px">
+    <button class="icon" id="prev">‹</button>
+    <button class="icon" id="next">›</button>
+    <button class="icon" id="cog">⚙</button>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <div class="calrow">
+      <div><span class="big" id="kc">0</span> <span class="of">/ <i id="kcT">2090</i></span></div>
+      <div class="left"><b id="kcL">0</b><br><span id="kcLbl">left</span></div>
+    </div>
+    <div class="bar"><i id="kcBar" style="width:0;background:var(--cal)"></i></div>
+  </div>
+
+  <div class="card macros">
+    <div class="m"><div class="lbl">Protein</div>
+      <div class="val"><span id="pV">0</span><small> / <i id="pT">165</i></small></div>
+      <div class="bar"><i id="pBar" style="width:0;background:var(--p)"></i></div></div>
+    <div class="m"><div class="lbl">Carbs</div>
+      <div class="val"><span id="cV">0</span><small> / <i id="cT">210</i></small></div>
+      <div class="bar"><i id="cBar" style="width:0;background:var(--c)"></i></div></div>
+    <div class="m"><div class="lbl">Fat</div>
+      <div class="val"><span id="fV">0</span><small> / <i id="fT">65</i></small></div>
+      <div class="bar"><i id="fBar" style="width:0;background:var(--f)"></i></div></div>
+  </div>
+
+  <div id="meals"></div>
+</div>
+
+<dialog id="pick">
+  <div class="dhead"><b>Add food</b><button id="pickX" class="icon">✕</button></div>
+  <div class="dbody">
+    <input id="q" placeholder="Search your foods…" autocomplete="off">
+    <div class="flist" id="flist"></div>
+    <button class="ghost" id="newBtn" style="margin-top:14px">+ New food</button>
+  </div>
+</dialog>
+
+<dialog id="qtyD">
+  <div class="dhead"><b id="qtyName">Food</b><button id="qtyX" class="icon">✕</button></div>
+  <div class="dbody">
+    <span class="lbl2" id="qtyServ"></span>
+    <div class="qty">
+      <button id="qm">−</button>
+      <input id="qv" type="number" step="0.25" value="1" inputmode="decimal">
+      <button id="qp">+</button>
+    </div>
+    <div class="sub" id="qtyPrev" style="margin-bottom:14px"></div>
+    <button class="primary" id="qtyGo">Add</button>
+  </div>
+</dialog>
+
+<dialog id="newD">
+  <div class="dhead"><b>New food</b><button id="newX" class="icon">✕</button></div>
+  <div class="dbody">
+    <span class="lbl2">Name</span><input id="nName" placeholder="e.g. Chipotle burrito">
+    <span class="lbl2">Serving description</span><input id="nServ" placeholder="e.g. 1 bowl">
+    <div class="frow">
+      <div><span class="lbl2">Calories</span><input id="nK" type="number" inputmode="numeric"></div>
+      <div><span class="lbl2">Protein (g)</span><input id="nP" type="number" inputmode="numeric"></div>
+    </div>
+    <div class="frow">
+      <div><span class="lbl2">Carbs (g)</span><input id="nC" type="number" inputmode="numeric"></div>
+      <div><span class="lbl2">Fat (g)</span><input id="nF" type="number" inputmode="numeric"></div>
+    </div>
+    <button class="primary" id="nSave">Save food</button>
+  </div>
+</dialog>
+
+<dialog id="setD">
+  <div class="dhead"><b>Daily targets</b><button id="setX" class="icon">✕</button></div>
+  <div class="dbody">
+    <div class="frow">
+      <div><span class="lbl2">Calories</span><input id="tK" type="number" inputmode="numeric"></div>
+      <div><span class="lbl2">Protein (g)</span><input id="tP" type="number" inputmode="numeric"></div>
+    </div>
+    <div class="frow">
+      <div><span class="lbl2">Carbs (g)</span><input id="tC" type="number" inputmode="numeric"></div>
+      <div><span class="lbl2">Fat (g)</span><input id="tF" type="number" inputmode="numeric"></div>
+    </div>
+    <button class="primary" id="tSave">Save</button>
+  </div>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/dexie@4.0.8/dist/dexie.min.js"></script>
+<script>
+const db = new Dexie('macrolog');
+db.version(1).stores({
+  foods:   '++id, name, lastUsed',
+  entries: '++id, date, meal',
+  meta:    'key'
+});
+
+const SEED = [
+  ['Oats jar (oats+whey+milk+PB)','1 jar',455,42,45,12],
+  ['Turkey bowl (5oz turkey, rice, broccoli)','1 bowl',460,42,51,9],
+  ['Chicken + potatoes dinner','1 plate',570,58,38,20],
+  ['Protein shake','1 scoop (30g)',150,30,3,2],
+  ['Greek yogurt, nonfat','1 cup',130,23,9,0],
+  ['Chipotle bowl — chicken','1 bowl',565,46,71,12],
+  ['Chipotle bowl — double chicken','1 bowl',745,78,71,19],
+  ['Smoothie King Gladiator 20oz','1 drink',250,45,7,2],
+  ["Wendy's grilled chicken sandwich",'1 sandwich',350,35,36,10],
+  ['Chicken breast, cooked','6 oz',280,53,0,6],
+  ['Ground turkey 93/7, cooked','5 oz',215,35,0,9],
+  ['White rice, cooked','1 cup',205,4,45,0],
+  ['Potatoes, roasted','1 cup',130,3,30,0],
+  ['Broccoli','1 cup',30,3,6,0],
+  ['Banana','1 medium',105,1,27,0],
+  ['Berries','1/2 cup',40,0,10,0],
+  ['Almonds','1 oz',165,6,6,14],
+  ['Peanut butter','1 tbsp',95,4,3,8],
+  ['Olive oil','1 tbsp',120,0,0,14],
+  ['Black beans','4 oz',130,8,22,2]
+];
+
+const DEF = {kcal:2090, protein:165, carbs:210, fat:65};
+const MEALS = ['Breakfast','Lunch','Dinner','Snack'];
+let day = dstr(new Date());
+let targets = {...DEF};
+let pickMeal = 'Breakfast';
+let pickFood = null;
+
+function dstr(d){
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+function parseD(s){const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d);}
+function shift(n){const d=parseD(day);d.setDate(d.getDate()+n);day=dstr(d);render();}
+const $ = id => document.getElementById(id);
+const r = n => Math.round(n);
+
+async function boot(){
+  const seeded = await db.meta.get('seeded');
+  if(!seeded){
+    await db.foods.bulkAdd(SEED.map(f=>({
+      name:f[0],serving:f[1],kcal:f[2],protein:f[3],carbs:f[4],fat:f[5],lastUsed:0
+    })));
+    await db.meta.put({key:'seeded',value:true});
+  }
+  const t = await db.meta.get('targets');
+  if(t) targets = t.value;
+  render();
+}
+
+async function render(){
+  const today = dstr(new Date());
+  $('dlabel').textContent = day===today ? 'Today' : parseD(day).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
+  $('dsub').textContent = day===today ? parseD(day).toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'}) : '';
+
+  const rows = await db.entries.where('date').equals(day).toArray();
+  const t = rows.reduce((a,e)=>({
+    kcal:a.kcal+e.kcal, protein:a.protein+e.protein, carbs:a.carbs+e.carbs, fat:a.fat+e.fat
+  }),{kcal:0,protein:0,carbs:0,fat:0});
+
+  $('kc').textContent = r(t.kcal);
+  $('kcT').textContent = targets.kcal;
+  const diff = targets.kcal - t.kcal;
+  $('kcL').textContent = r(Math.abs(diff));
+  $('kcLbl').textContent = diff>=0 ? 'left' : 'over';
+  $('kcL').style.color = diff>=0 ? 'var(--tx)' : 'var(--warn)';
+  $('kcBar').style.width = Math.min(100, t.kcal/targets.kcal*100)+'%';
+
+  [['p','protein'],['c','carbs'],['f','fat']].forEach(([k,m])=>{
+    $(k+'V').textContent = r(t[m]);
+    $(k+'T').textContent = targets[m];
+    $(k+'Bar').style.width = Math.min(100, t[m]/targets[m]*100)+'%';
+  });
+
+  $('meals').innerHTML = MEALS.map(m=>{
+    const es = rows.filter(e=>e.meal===m);
+    const k = r(es.reduce((a,e)=>a+e.kcal,0));
+    return `<div class="meal">
+      <div class="mhead">
+        <div><span class="t">${m}</span>${k?`<span class="k">${k} cal</span>`:''}</div>
+        <button class="add" data-meal="${m}">+ Add</button>
+      </div>
+      ${es.length ? es.map(e=>`<div class="item">
+        <div class="n"><b>${e.name}</b><span>${e.qty!==1?e.qty+' × ':''}${e.serving} · ${r(e.protein)}p ${r(e.carbs)}c ${r(e.fat)}f</span></div>
+        <div class="kc">${r(e.kcal)}</div>
+        <button class="del" data-del="${e.id}">×</button>
+      </div>`).join('') : `<div class="empty">Nothing logged</div>`}
+    </div>`;
+  }).join('');
+
+  document.querySelectorAll('[data-meal]').forEach(b=>b.onclick=()=>openPick(b.dataset.meal));
+  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
+    await db.entries.delete(Number(b.dataset.del)); render();
+  });
+}
+
+async function openPick(meal){
+  pickMeal = meal; $('q').value = ''; await listFoods(''); $('pick').showModal();
+}
+async function listFoods(term){
+  let fs = await db.foods.toArray();
+  term = term.trim().toLowerCase();
+  if(term) fs = fs.filter(f=>f.name.toLowerCase().includes(term));
+  fs.sort((a,b)=>(b.lastUsed||0)-(a.lastUsed||0) || a.name.localeCompare(b.name));
+  $('flist').innerHTML = fs.map(f=>`<div class="frow2" data-f="${f.id}">
+    <div class="n"><b>${f.name}</b><span>${f.serving} · ${f.kcal} cal · ${f.protein}p ${f.carbs}c ${f.fat}f</span></div>
+  </div>`).join('') || `<div class="empty">No matches</div>`;
+  document.querySelectorAll('[data-f]').forEach(el=>el.onclick=async()=>{
+    pickFood = await db.foods.get(Number(el.dataset.f));
+    $('pick').close(); openQty();
+  });
+}
+function openQty(){
+  $('qtyName').textContent = pickFood.name;
+  $('qtyServ').textContent = 'Servings of ' + pickFood.serving;
+  $('qv').value = 1; qtyPrev(); $('qtyD').showModal();
+}
+function qtyPrev(){
+  const q = parseFloat($('qv').value)||0;
+  $('qtyPrev').textContent = `${r(pickFood.kcal*q)} cal · ${r(pickFood.protein*q)}p ${r(pickFood.carbs*q)}c ${r(pickFood.fat*q)}f`;
+}
+
+$('q').oninput = e => listFoods(e.target.value);
+$('prev').onclick = ()=>shift(-1);
+$('next').onclick = ()=>shift(1);
+$('pickX').onclick = ()=>$('pick').close();
+$('qtyX').onclick = ()=>$('qtyD').close();
+$('newX').onclick = ()=>$('newD').close();
+$('setX').onclick = ()=>$('setD').close();
+$('qm').onclick = ()=>{$('qv').value=Math.max(.25,(parseFloat($('qv').value)||0)-.25);qtyPrev();};
+$('qp').onclick = ()=>{$('qv').value=(parseFloat($('qv').value)||0)+.25;qtyPrev();};
+$('qv').oninput = qtyPrev;
+
+$('qtyGo').onclick = async()=>{
+  const q = parseFloat($('qv').value)||0;
+  if(q<=0) return;
+  await db.entries.add({
+    date:day, meal:pickMeal, foodId:pickFood.id, name:pickFood.name,
+    serving:pickFood.serving, qty:q,
+    kcal:pickFood.kcal*q, protein:pickFood.protein*q,
+    carbs:pickFood.carbs*q, fat:pickFood.fat*q
+  });
+  await db.foods.update(pickFood.id,{lastUsed:Date.now()});
+  $('qtyD').close(); render();
+};
+
+$('newBtn').onclick = ()=>{$('pick').close();
+  ['nName','nServ','nK','nP','nC','nF'].forEach(i=>$(i).value='');
+  $('newD').showModal();};
+$('nSave').onclick = async()=>{
+  const name = $('nName').value.trim();
+  if(!name) return;
+  const id = await db.foods.add({
+    name, serving:$('nServ').value.trim()||'1 serving',
+    kcal:+$('nK').value||0, protein:+$('nP').value||0,
+    carbs:+$('nC').value||0, fat:+$('nF').value||0, lastUsed:Date.now()
+  });
+  pickFood = await db.foods.get(id);
+  $('newD').close(); openQty();
+};
+
+$('cog').onclick = ()=>{
+  $('tK').value=targets.kcal; $('tP').value=targets.protein;
+  $('tC').value=targets.carbs; $('tF').value=targets.fat;
+  $('setD').showModal();
+};
+$('tSave').onclick = async()=>{
+  targets = {kcal:+$('tK').value||DEF.kcal, protein:+$('tP').value||DEF.protein,
+             carbs:+$('tC').value||DEF.carbs, fat:+$('tF').value||DEF.fat};
+  await db.meta.put({key:'targets',value:targets});
+  $('setD').close(); render();
+};
+
+boot();
+</script>
+</body>
+</html>
