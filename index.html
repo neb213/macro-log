@@ -713,7 +713,8 @@ $('trFinish').onclick = finishWorkout;
    Foods are stored per serving, so everything is scaled by servingSize / 100 here. */
 const USDA_URL = 'https://api.nal.usda.gov/fdc/v1/foods/search';
 const esc = s => String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const OFF_URL = 'https://world.openfoodfacts.org/cgi/search.pl';
+// Search-a-licious: Open Food Facts' current search service (the legacy cgi/search.pl returns 503).
+const OFF_URL = 'https://search.openfoodfacts.org/search';
 const SRC_NAME = {USDA:'USDA', OFF:'Open Food Facts'};
 // Both sources are normalised to one shape, so the dialog, scaling and save code are shared:
 // {src, name, brand, unit:'g'|'ml', n:{kcal,protein,carbs,fat,warn[],none}, serving, servingText, ref}
@@ -771,7 +772,10 @@ function fromOff(p){
   });
   const unit = /\d\s*(ml|cl|l)\b/i.test(p.quantity||'') ? 'ml' : 'g';
   const sq = Number(p.serving_quantity), squ = String(p.serving_quantity_unit||unit).toLowerCase();
-  return {src:'OFF', name:p.product_name||'Unnamed product', brand:String(p.brands||'').split(',')[0].trim(), unit, n,
+  // brands may be an array of tags ("xx:premier protein") or a comma-separated string
+  const brand = (Array.isArray(p.brands) ? p.brands : String(p.brands||'').split(','))
+    .map(b=>String(b).replace(/^[a-z]{2}:/,'').trim()).find(Boolean) || '';
+  return {src:'OFF', name:p.product_name||'Unnamed product', brand, unit, n,
     serving: Number.isFinite(sq) && sq>0 && squ===unit ? r1(sq) : null,
     servingText:p.serving_size||'', ref:{offCode:String(p.code||'')}};
 }
@@ -791,12 +795,12 @@ async function searchUsda(term){
 async function searchOff(term){
   try{
     const res = await fetch(OFF_URL + '?' + new URLSearchParams({
-      search_terms:term, json:'1', page_size:'25',
+      q:term, page_size:'25',
       fields:'code,product_name,brands,nutriments,quantity,serving_size,serving_quantity,serving_quantity_unit'
     }));
     if(res.status===429) return {items:[], msg:'Open Food Facts rate limit hit — try again in a minute.'};
     if(!res.ok) return {items:[], msg:`Open Food Facts error (${res.status}).`};
-    return {items:((await res.json()).products||[]).map(fromOff).filter(Boolean)};
+    return {items:((await res.json()).hits||[]).map(fromOff).filter(Boolean)};
   }catch(e){ return {items:[], msg:'Couldn’t reach Open Food Facts.'}; }
 }
 

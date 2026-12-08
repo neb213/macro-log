@@ -1,4 +1,4 @@
-const VERSION = 'v16';
+const VERSION = 'v18';
 const CACHE = 'macrolog-' + VERSION;
 
 const LOCAL = [
@@ -38,7 +38,7 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   // Live APIs: never cache (USDA URLs carry the API key, and results should be fresh).
   const host = new URL(e.request.url).hostname;
-  if (host === 'api.nal.usda.gov' || host === 'world.openfoodfacts.org') return;
+  if (host === 'api.nal.usda.gov' || host.endsWith('openfoodfacts.org')) return;
   e.respondWith((async () => {
     const hit = await caches.match(e.request);
     if (hit) return hit;
