@@ -1203,11 +1203,28 @@ async function lookupSearch(term){
   document.querySelectorAll('[data-u]').forEach(el=>el.onclick=()=>openUsda(lookupResults[Number(el.dataset.u)]));
 }
 
+// A food saved from USDA/OFF, back in dialog form. Its saved per-serving numbers act as the "label",
+// so at the saved serving size the preview matches exactly what was saved; other sizes scale per-100.
+// Returns null for foods without per-100 data (e.g. typed in via New food).
+function fromSaved(f){
+  if(!f.per100 || !(f.grams>0)) return null;
+  const unit = f.unit || 'g';
+  // Serving text is either the label alone, the bare "150 g", or (older saves) "label (150 g)".
+  const bare = `${f.grams} ${unit}`;
+  const text = f.serving===bare ? '' : String(f.serving||'').replace(` (${bare})`, '');
+  return {src: f.source || (f.fdcId!=null ? 'USDA' : 'OFF'), name:f.name, brand:'', unit,
+    n:{kcal:f.per100.kcal, protein:f.per100.protein, carbs:f.per100.carbs, fat:f.per100.fat, warn:[], none:false},
+    serving:f.grams, servingText:text,
+    ref: f.fdcId!=null ? {fdcId:f.fdcId} : {offCode:f.offCode||''},
+    savedId:f.id,
+    savedLabel:{g:f.grams, kcal:f.kcal, protein:f.protein, carbs:f.carbs, fat:f.fat, text}};
+}
+
 function openUsda(it){
   const unit = it.unit, n = it.n;
   usdaFood = it;
-  it.label = null;   // per-serving label data, filled in by loadLabel()
-  $('uTitle').textContent = `Add from ${SRC_NAME[it.src]}`;
+  it.label = it.savedLabel || null;   // per-serving data: from the saved record, or fetched by loadLabel()
+  $('uTitle').textContent = it.savedId ? 'Saved food' : `Add from ${SRC_NAME[it.src]}`;
   $('uName').value = it.name;
   $('uPer100').textContent = `Per 100 ${unit}: ${r(n.kcal)} cal · ${r1(n.protein)}p ${r1(n.carbs)}c ${r1(n.fat)}f`;
   $('uGLbl').textContent = `Serving size (${unit})`;
@@ -1217,11 +1234,11 @@ function openUsda(it){
   $('uG').dataset.touched = $('uDesc').dataset.touched = '';
   $('uSolve').hidden = true;
   $('uSolveV').value = '';
-  $('uLabelNote').textContent = 'Checking for label data…';
+  $('uLabelNote').textContent = it.savedId ? 'From your saved foods — changes here update it for next time.' : 'Checking for label data…';
   $('pick').close();
   usdaPrev();
   $('usdaD').showModal();
-  loadLabel(it);
+  if(!it.savedId) loadLabel(it);   // saved foods need no network call
 }
 
 /* Per-serving label data lives only on the single-product endpoints (not in search results),
@@ -1297,7 +1314,9 @@ function usdaScaled(){
 function usdaPrev(){
   const s = usdaScaled(), n = usdaFood.n, L = usdaFood.label, u = usdaFood.unit;
   let how = '';
-  if(s) how = s.fromLabel ? ' · from label' : ` · scaled from per 100 ${u}${L ? ` (label serving is ${L.g} ${u})` : ''}`;
+  const src = usdaFood.savedId ? 'saved' : 'label';
+  if(s) how = s.fromLabel ? (usdaFood.savedId ? ' · as saved' : ' · from label')
+                          : ` · scaled from per 100 ${u}${L ? ` (${src} serving is ${L.g} ${u})` : ''}`;
   $('uPrevLbl').textContent = s ? `Per serving (${s.g} ${u})${how}` : 'Per serving';
   $('uPrev').textContent = s ? `${s.kcal} cal · ${s.protein}p ${s.carbs}c ${s.fat}f` : `Enter serving size in ${u}`;
   const cap = x => x[0].toUpperCase()+x.slice(1);
@@ -1323,10 +1342,18 @@ $('uSave').onclick = async()=>{
   const serving = desc || `${s.g} ${usdaFood.unit}`;  // grams stay on the record (grams/unit) even when hidden here
   const ref = usdaFood.ref;  // {fdcId} or {offCode}
   const sameSrc = x => ref.fdcId!=null ? x.fdcId===ref.fdcId : (!!ref.offCode && x.offCode===ref.offCode);
-  // Reuse an identical saved food rather than duplicating it.
-  const dup = (await db.foods.toArray()).find(x=>sameSrc(x) && x.grams===s.g && x.name===name && x.serving===serving);
+  // Opened from a saved food (repeat scan): update that record in place, so corrections stick.
+  // Logged entries keep the macros copied into them when they were added, so they don't change.
+  // Otherwise reuse an identical saved food rather than duplicating it.
+  const dup = usdaFood.savedId ? null
+    : (await db.foods.toArray()).find(x=>sameSrc(x) && x.grams===s.g && x.name===name && x.serving===serving);
   let id;
-  if(dup){ id = dup.id; await db.foods.update(id,{lastUsed:Date.now()}); }
+  if(usdaFood.savedId){
+    id = usdaFood.savedId;
+    await db.foods.update(id, {name, serving, kcal:s.kcal, protein:s.protein, carbs:s.carbs, fat:s.fat,
+                               grams:s.g, unit:usdaFood.unit, lastUsed:Date.now()});
+  }
+  else if(dup){ id = dup.id; await db.foods.update(id,{lastUsed:Date.now()}); }
   else id = await db.foods.add({
     name, serving, kcal:s.kcal, protein:s.protein, carbs:s.carbs, fat:s.fat, lastUsed:Date.now(),
     ...ref, source:usdaFood.src, grams:s.g, unit:usdaFood.unit,
@@ -1414,7 +1441,13 @@ async function onScan(raw){
     .filter(f=>(f.barcode && normCode(f.barcode)===normCode(code)) || (f.offCode && normCode(f.offCode)===normCode(code)))
     .sort((a,b)=>(b.lastUsed||0)-(a.lastUsed||0));
   if(session!==scanSession || !$('scanD').open) return;
-  if(mine.length){ pickFood = mine[0]; $('scanD').close(); openQty(); return; }
+  if(mine.length){
+    const it = fromSaved(mine[0]);
+    $('scanD').close();
+    if(it) openUsda(it);                         // full review dialog, prefilled from the saved record
+    else { pickFood = mine[0]; openQty(); }      // typed-in food with no per-100 data to rebuild from
+    return;
+  }
 
   // 2. Direct product lookup.
   pendingBarcode = code;
