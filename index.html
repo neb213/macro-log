@@ -129,6 +129,21 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
   padding:2px 6px;border-radius:5px;margin-right:7px;vertical-align:2px}
 .src.usda{background:var(--cal)}
 .src.off{background:var(--c)}
+/* strength progress */
+.sech{font-size:17px;font-weight:700;margin:22px 2px 10px}
+.pgbig{font-size:26px;font-weight:700;letter-spacing:-.3px}
+.pgbig.up,.pgc.up{color:var(--ok)}
+.pgbig.down,.pgc.down{color:var(--warn)}
+.pgrow{display:flex;align-items:baseline;gap:10px;margin-top:4px}
+.pgv{font-size:18px;font-weight:700}
+.pgc{font-size:15px;font-weight:700}
+.chartwrap{padding:0 12px 12px}
+.chart{display:block;width:100%;height:auto}
+.chart text{fill:var(--dim);font-size:10px;font-family:inherit}
+.chart .band{fill:var(--card2)}
+.chart .grid{stroke:var(--line);stroke-width:1}
+.chart .ln{fill:none;stroke:var(--cal);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.chart .dot{fill:var(--cal)}
 /* barcode scanner */
 .qrow{display:flex;gap:8px}
 .qrow input{flex:1;min-width:0}
@@ -220,7 +235,18 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
       </div>
       <button class="primary" id="bdSave">Save</button>
     </div>
-    <div class="meal">
+    <h2 class="sech">Strength progress</h2>
+    <div class="card">
+      <span class="lbl2">Last 30 days</span>
+      <div class="frow">
+        <div><div class="lbl2">Avg e1RM change</div><div class="pgbig" id="pgE1">—</div><div class="sub" id="pgE1Sub"></div></div>
+        <div><div class="lbl2">Weight change</div><div class="pgbig" id="pgW">—</div><div class="sub" id="pgWSub"></div></div>
+      </div>
+    </div>
+    <div class="chips" id="pgChips"></div>
+    <div class="sub" id="pgCatSum" style="margin:0 2px 10px"></div>
+    <div id="pgList"></div>
+    <div class="meal" style="margin-top:18px">
       <div class="mhead"><span class="t">Recent entries</span></div>
       <div class="mlist" id="bdList"></div>
     </div>
@@ -1533,7 +1559,150 @@ async function renderBody(fillForm){
       <div class="kc">${m.weight!=null ? m.weight.toFixed(1)+' lb' : '—'}</div>
       <button class="del" data-mdel="${m.id}">×</button>
     </div>`).join('') : `<div class="empty">No entries yet</div>`;
+
+  progData = await computeProgress();
+  renderProgress();
 }
+
+/* ───────── Strength progress (inside the Body tab) ─────────
+   Per exercise, one value per workout ("session"): the best set's Epley e1RM = weight × (1 + reps/30).
+   Exercises never logged with weight are tracked by best reps instead.
+   30-day change: mean of the 2 most recent sessions vs mean of the 2 sessions nearest to 30 days ago
+   (1 vs 1 when there are only 2–3 sessions). */
+const PG_CATS = {
+  Back:['Back'], Arms:['Biceps','Triceps','Forearms'], Chest:['Chest'],
+  Core:['Core'], Legs:['Quads','Hamstrings','Glutes','Calves','Legs'], Shoulders:['Shoulders']
+};
+let pgCat = 'Back';
+let progData = null;
+const pgCatOf = g => Object.keys(PG_CATS).find(c=>PG_CATS[c].includes(g)) || null;
+const fmtPct = p => `${p>0?'+':p<0?'−':'±'}${Math.abs(p).toFixed(1)}%`;
+const shortD = s => parseD(s).toLocaleDateString(undefined,{month:'short',day:'numeric'});
+
+async function computeProgress(){
+  const [exs, ws, ss, ms] = await Promise.all([db.exercises.toArray(), db.workouts.toArray(), db.sets.toArray(), db.metrics.toArray()]);
+  const wById = new Map(ws.map(w=>[w.id,w]));
+  const today = dstr(new Date()), winStart = daysAgo(30), target = parseD(winStart).getTime();
+  const byEx = new Map();
+  for(const s of ss){
+    const w = wById.get(s.workoutId);
+    if(!(s.reps>0) || !w) continue;
+    if(!byEx.has(s.exerciseId)) byEx.set(s.exerciseId, []);
+    byEx.get(s.exerciseId).push({s, w});
+  }
+  const items = [];
+  for(const e of exs){
+    const rows = byEx.get(e.id);
+    if(!rows) continue;
+    const weighted = rows.some(x=>x.s.weight>0);
+    const sess = new Map();   // workoutId -> best value in that workout
+    for(const {s, w} of rows){
+      if(weighted && !(s.weight>0)) continue;
+      const v = weighted ? s.weight*(1 + s.reps/30) : s.reps;
+      const cur = sess.get(w.id);
+      if(!cur || v>cur.v) sess.set(w.id, {date:w.date, id:w.id, v});
+    }
+    const list = [...sess.values()].sort((a,b)=>a.date.localeCompare(b.date) || a.id-b.id);
+    if(!list.length) continue;
+    const it = {e, cat:pgCatOf(e.muscleGroup), mode:weighted?'e1rm':'reps', list, latest:list[list.length-1], status:'ok', pct:null, since:null};
+    if(it.latest.date < winStart) it.status = 'stale';          // not performed in the last 30 days
+    else if(list.length < 2) it.status = 'need';                // one session: nothing to compare
+    else {
+      const k = Math.min(2, Math.floor(list.length/2));
+      const recent = list.slice(-k);
+      const base = list.slice(0, list.length-k)
+        .sort((a,b)=>Math.abs(parseD(a.date)-target) - Math.abs(parseD(b.date)-target) || a.date.localeCompare(b.date))
+        .slice(0, k);
+      const mean = a => a.reduce((t,x)=>t+x.v, 0)/a.length;
+      const b = mean(base);
+      it.pct = b>0 ? (mean(recent)-b)/b*100 : null;
+      it.since = base.map(x=>x.date).sort()[0];
+    }
+    items.push(it);
+  }
+  const e1 = items.filter(x=>x.mode==='e1rm' && x.pct!=null);
+  // Weight: 7-day average now vs the 7-day average centred on 30 days ago.
+  const wNow  = avgW(ms.filter(m=>m.date>daysAgo(7) && m.date<=today));
+  const wThen = avgW(ms.filter(m=>m.date>=daysAgo(33) && m.date<=daysAgo(27)));
+  return {items, avgPct: e1.length ? e1.reduce((t,x)=>t+x.pct,0)/e1.length : null, nE1:e1.length, wNow, wThen};
+}
+
+// Dependency-free SVG line chart; the last 30 days are shaded.
+function pgChart(list, mode){
+  const W=320, H=120, L=36, R=10, T=10, B=22;
+  const pts = list.map(x=>({t:parseD(x.date).getTime(), v:x.v}));
+  let t0 = pts[0].t, t1 = pts[pts.length-1].t;
+  if(t0===t1){ t0 -= 864e5; t1 += 864e5; }
+  let v0 = Math.min(...pts.map(p=>p.v)), v1 = Math.max(...pts.map(p=>p.v));
+  if(v0===v1){ v0 -= 1; v1 += 1; }
+  const pad = (v1-v0)*0.1; v0 -= pad; v1 += pad;
+  const X = t => L + (t-t0)/(t1-t0)*(W-L-R), Y = v => T + (1-(v-v0)/(v1-v0))*(H-T-B);
+  const ws = Math.max(t0, parseD(daysAgo(30)).getTime());
+  const band = ws < t1 ? `<rect class="band" x="${X(ws).toFixed(1)}" y="${T}" width="${(X(t1)-X(ws)).toFixed(1)}" height="${H-T-B}"/>` : '';
+  const line = pts.map(p=>`${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join(' ');
+  const lab = v => Math.round(v);
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${mode==='reps'?'Best reps':'Estimated 1RM'} over time">
+    ${band}
+    <line class="grid" x1="${L}" y1="${T}" x2="${W-R}" y2="${T}"/><line class="grid" x1="${L}" y1="${H-B}" x2="${W-R}" y2="${H-B}"/>
+    <text x="${L-4}" y="${T+4}" text-anchor="end">${lab(v1)}</text>
+    <text x="${L-4}" y="${H-B+3}" text-anchor="end">${lab(v0)}</text>
+    <text x="${L}" y="${H-6}">${shortD(list[0].date)}</text>
+    <text x="${W-R}" y="${H-6}" text-anchor="end">${shortD(list[list.length-1].date)}</text>
+    ${pts.length>1 ? `<polyline class="ln" points="${line}"/>` : ''}
+    ${pts.map(p=>`<circle class="dot" cx="${X(p.t).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="3"/>`).join('')}
+  </svg>`;
+}
+
+function renderProgress(){
+  const d = progData;
+  if(!d) return;
+  // Summary: the two numbers that go together.
+  $('pgE1').textContent = d.avgPct==null ? '—' : fmtPct(d.avgPct);
+  $('pgE1').className = 'pgbig' + (d.avgPct>0 ? ' up' : d.avgPct<0 ? ' down' : '');
+  $('pgE1Sub').textContent = d.avgPct==null ? 'Need 2+ sessions of a weighted lift, done in the last 30 days'
+    : `across ${d.nE1} weighted lift${d.nE1===1?'':'s'}`;
+  if(d.wNow!=null && d.wThen!=null){
+    const diff = d.wNow - d.wThen;
+    $('pgW').textContent = `${diff>0?'+':diff<0?'−':'±'}${Math.abs(diff).toFixed(1)} lb`;
+    $('pgWSub').textContent = `${d.wThen.toFixed(1)} → ${d.wNow.toFixed(1)} lb (7-day avgs)`;
+  } else {
+    $('pgW').textContent = '—';
+    $('pgWSub').textContent = 'Needs weigh-ins this week and ~30 days ago';
+  }
+
+  const cats = Object.keys(PG_CATS);
+  const n = c => d.items.filter(x=>x.cat===c).length;
+  $('pgChips').innerHTML = cats.map(c=>`<button class="chip${c===pgCat?' on':''}" data-pg="${c}">${c}${n(c)?` · ${n(c)}`:''}</button>`).join('');
+
+  const its = d.items.filter(x=>x.cat===pgCat).sort((a,b)=>b.latest.date.localeCompare(a.latest.date));
+  const withPct = its.filter(x=>x.mode==='e1rm' && x.pct!=null);
+  $('pgCatSum').textContent = withPct.length
+    ? `${pgCat}: average e1RM change ${fmtPct(withPct.reduce((t,x)=>t+x.pct,0)/withPct.length)} across ${withPct.length} lift${withPct.length===1?'':'s'}`
+    : '';
+  $('pgList').innerHTML = its.map(x=>{
+    const val = x.mode==='e1rm' ? `${Math.round(x.latest.v)} lb e1RM` : `${x.latest.v} reps best set`;
+    let chg = '', note = '';
+    if(x.status==='stale'){ note = `Not done in the last 30 days · last ${shortD(x.latest.date)}`; }
+    else if(x.status==='need'){ note = 'Need more data — 1 session so far'; }
+    else if(x.pct!=null){
+      chg = `<span class="pgc ${x.pct>0?'up':x.pct<0?'down':''}">${fmtPct(x.pct)}</span>`;
+      note = `vs ${shortD(x.since)} · ${x.list.length} sessions`;
+    }
+    if(x.mode==='reps') note = 'Bodyweight — tracking reps' + (note ? ' · '+note : '');
+    return `<div class="meal">
+      <div class="exhead">
+        <div><span class="t">${esc(x.e.name)}</span><span class="k">${esc(x.e.muscleGroup||'')}</span></div>
+        <div class="pgrow"><span class="pgv">${val}</span>${chg}</div>
+        <div class="last">${note}</div>
+      </div>
+      <div class="chartwrap">${pgChart(x.list, x.mode)}</div>
+    </div>`;
+  }).join('') || `<div class="card sub">No ${pgCat.toLowerCase()} lifts logged yet.</div>`;
+}
+$('pgChips').addEventListener('click', e=>{
+  const c = e.target.closest('[data-pg]');
+  if(c){ pgCat = c.dataset.pg; renderProgress(); }
+});
 
 $('bdSave').onclick = async()=>{
   const wv = parseFloat($('bdW').value), xv = parseFloat($('bdWaist').value);
