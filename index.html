@@ -109,10 +109,14 @@ input:focus,select:focus{outline:0;border-color:var(--cal)}
 .exhead .t{font-weight:600}
 .exhead .k{color:var(--dim);font-size:13px;margin-left:8px}
 .last{color:var(--dim);font-size:14px;margin-top:3px}
-.srow{display:grid;grid-template-columns:30px 1fr 16px 1fr 40px;align-items:center;gap:8px;
-  padding:7px 8px 7px 16px}
+/* set # | weight | × | reps | last session's set | delete.
+   ~375px phone: inputs ≈78px wide; 320px phone: ≈51px (min 48px), always 48px tall. */
+.srow{display:grid;grid-template-columns:24px minmax(48px,1fr) 12px minmax(48px,1fr) 60px 36px;
+  align-items:center;gap:6px;padding:7px 8px 7px 16px}
 .srow .del{height:48px;padding:0}
-.srow input{margin:0;text-align:center;font-size:18px;padding:12px 6px;min-height:48px}
+.srow input{margin:0;text-align:center;font-size:18px;padding:12px 4px;min-height:48px;min-width:0}
+.srow .lastc{color:var(--dim);font-size:12px;text-align:center;white-space:nowrap;overflow:hidden;
+  font-variant-numeric:tabular-nums}
 .srow input::placeholder{color:var(--dim);opacity:.6}
 .srow .sn,.srow .x{color:var(--dim);text-align:center;font-weight:600}
 .shead{padding:0 8px 0 16px;font-size:12px}
@@ -764,6 +768,7 @@ function setRow(exId, n, cur, prev){
     <input class="w" type="number" inputmode="decimal" step="any" placeholder="${prev ? wFmt(prev.weight) : 'lb'}" value="${v(cur&&cur.weight)}">
     <span class="x">×</span>
     <input class="r" type="number" inputmode="numeric" pattern="[0-9]*" placeholder="${prev ? prev.reps : 'reps'}" value="${v(cur&&cur.reps)}">
+    <span class="lastc" title="Last session, set ${n}">${prev ? `${wFmt(prev.weight)}×${prev.reps}` : '—'}</span>
     <button class="del" data-rmset aria-label="Remove set ${n}">×</button>
   </div>`;
 }
@@ -825,7 +830,7 @@ async function renderTrain(){
         <div><span class="t">${esc(e.name)}</span><span class="k">${range}</span></div>
         <div class="last">${prev.length ? 'Last: '+prev.map(s=>`${wFmt(s.weight)} × ${s.reps}`).join(', ') : 'Last: —'}</div>
       </div>
-      <div class="srow shead"><span>Set</span><span>lb</span><span></span><span>Reps</span><span></span></div>
+      <div class="srow shead"><span>Set</span><span>lb</span><span></span><span>Reps</span><span>Last</span><span></span></div>
       <div class="sets">${rows.join('')}</div>
       <button class="addset" data-addset="${e.id}">+ Set</button>
     </div>`;
